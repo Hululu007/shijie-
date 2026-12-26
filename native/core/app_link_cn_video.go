@@ -72,17 +72,53 @@ func resolveCNVideoLink(ctx context.Context, client *http.Client, address string
 		nativeLinkPageLimit,
 	)
 	if err != nil {
-		return nil, err
+		mobile, mobileErr := fetchLinkProbeUA(
+			ctx,
+			client,
+			address,
+			"",
+			linkMobileUserAgent,
+			nativeLinkPageLimit,
+		)
+		if mobileErr != nil {
+			return nil, err
+		}
+		probe = mobile
 	}
+	candidates := cnVideoExtract(ctx, client, probe)
+	if len(candidates) == 0 {
+		mobile, mobileErr := fetchLinkProbeUA(
+			ctx,
+			client,
+			address,
+			"",
+			linkMobileUserAgent,
+			nativeLinkPageLimit,
+		)
+		if mobileErr == nil {
+			candidates = cnVideoExtract(ctx, client, mobile)
+		}
+	}
+	if len(candidates) == 0 {
+		return nil, errors.New("该站点需要登录或开通会员，暂时无法直接解析播放地址")
+	}
+	return candidates, nil
+}
+
+func cnVideoExtract(
+	ctx context.Context,
+	client *http.Client,
+	probe *nativeLinkProbe,
+) []nativeLinkCandidate {
 	page := parseLinkPage(probe.Body)
 	title := strings.TrimSpace(page.title)
 	if title == "" {
-		title = linkHostOf(address)
+		title = linkHostOf(probe.FinalURL)
 	}
 	if kind := linkBodyKind(probe); kind == "file" || kind == "hls" {
 		candidate, ok := linkCandidateFromProbe(ctx, client, probe, "", title)
 		if ok {
-			return []nativeLinkCandidate{candidate}, nil
+			return []nativeLinkCandidate{candidate}
 		}
 	}
 	body := string(probe.Body)
@@ -119,7 +155,7 @@ func resolveCNVideoLink(ctx context.Context, client *http.Client, address string
 			break
 		}
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil
 		}
 		resolved := reference
 		if relative, err := url.Parse(reference); err == nil && !relative.IsAbs() {
@@ -147,8 +183,5 @@ func resolveCNVideoLink(ctx context.Context, client *http.Client, address string
 		}
 		candidates = append(candidates, candidate)
 	}
-	if len(candidates) == 0 {
-		return nil, errors.New("该站点需要登录或开通会员，暂时无法直接解析播放地址")
-	}
-	return candidates, nil
+	return candidates
 }
