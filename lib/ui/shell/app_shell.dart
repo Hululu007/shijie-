@@ -48,6 +48,45 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
+bool appTabAvailable(
+  AppTab tab,
+  LocalStore store, {
+  required bool television,
+}) => switch (tab) {
+  AppTab.explore => store.canBrowse,
+  AppTab.exploration =>
+    store.canBrowse && store.explorationPreferences.enabled && !television,
+  AppTab.history => store.historyTab && !television,
+  AppTab.resolve => store.parseTab && !television,
+  AppTab.follow => store.followTab,
+  AppTab.live => store.liveTab && !television,
+  AppTab.mine => true,
+};
+
+List<AppTab> orderedAppTabs(
+  LocalStore store,
+  List<String> order, {
+  required bool television,
+}) {
+  final available = [
+    for (final tab in AppTab.values)
+      if (appTabAvailable(tab, store, television: television)) tab,
+  ];
+  if (order.isEmpty) return available;
+  final ordered = <AppTab>[];
+  for (final name in order) {
+    for (final tab in AppTab.values) {
+      if (tab.name != name || !available.contains(tab)) continue;
+      if (!ordered.contains(tab)) ordered.add(tab);
+      break;
+    }
+  }
+  for (final tab in available) {
+    if (!ordered.contains(tab)) ordered.add(tab);
+  }
+  return ordered;
+}
+
 Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
     Navigator.of(
       context,
@@ -229,20 +268,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  bool _tabIsAvailable(AppTab tab) => switch (tab) {
-    AppTab.explore => widget.store.canBrowse,
-    AppTab.exploration =>
-      widget.store.canBrowse &&
-          widget.store.explorationPreferences.enabled &&
-          !AppScope.of(context).television,
-    AppTab.history =>
-      widget.store.historyTab && !AppScope.of(context).television,
-    AppTab.resolve =>
-      widget.store.parseTab && !AppScope.of(context).television,
-    AppTab.follow => widget.store.followTab,
-    AppTab.live => widget.store.liveTab && !AppScope.of(context).television,
-    AppTab.mine => true,
-  };
+  bool _tabIsAvailable(AppTab tab) => appTabAvailable(
+    tab,
+    widget.store,
+    television: AppScope.of(context).television,
+  );
 
   @override
   void didChangeDependencies() {
@@ -306,10 +336,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  List<AppTab> get _tabs => [
-    for (final tab in AppTab.values)
-      if (_tabIsAvailable(tab)) tab,
-  ];
+  List<AppTab> get _tabs => orderedAppTabs(
+    widget.store,
+    widget.store.dockPreferences.order,
+    television: AppScope.of(context).television,
+  );
 
   void _select(AppTab tab) {
     _startupExplorationPending = false;

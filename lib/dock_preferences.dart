@@ -17,6 +17,7 @@ class DockPreferences {
     this.solidOpacity = dockDefaultSolidOpacity,
     this.frostedOpacity = dockDefaultFrostedOpacity,
     this.liquidGlassOpacity = dockDefaultLiquidGlassOpacity,
+    this.order = const [],
   }) : classicMaterial = classicMaterial == DockMaterial.liquidGlass
            ? DockMaterial.frosted
            : classicMaterial;
@@ -28,6 +29,7 @@ class DockPreferences {
   final double solidOpacity;
   final double frostedOpacity;
   final double liquidGlassOpacity;
+  final List<String> order;
 
   double opacityFor(DockMaterial target) => switch (target) {
     DockMaterial.solid => solidOpacity,
@@ -68,6 +70,7 @@ class DockPreferences {
     double? solidOpacity,
     double? frostedOpacity,
     double? liquidGlassOpacity,
+    List<String>? order,
   }) => DockPreferences(
     style: style ?? this.style,
     floatingMaterial: (style ?? this.style) == DockStyle.floating
@@ -86,6 +89,7 @@ class DockPreferences {
     liquidGlassOpacity: liquidGlassOpacity == null
         ? this.liquidGlassOpacity
         : _clampOpacity(liquidGlassOpacity),
+    order: order ?? this.order,
   );
 
   factory DockPreferences.fromJson(Map<String, dynamic> json) {
@@ -116,6 +120,13 @@ class DockPreferences {
         json['liquidGlassOpacity'],
         dockDefaultLiquidGlassOpacity,
       ),
+      order: switch (json['order']) {
+        final List values => [
+          for (final value in values)
+            if (value is String && value.trim().isNotEmpty) value,
+        ],
+        _ => const [],
+      },
     );
   }
 
@@ -128,6 +139,7 @@ class DockPreferences {
     'solidOpacity': solidOpacity,
     'frostedOpacity': frostedOpacity,
     'liquidGlassOpacity': liquidGlassOpacity,
+    'order': order,
   };
 
   static bool isValidBackupJson(Object? raw) {
@@ -159,6 +171,11 @@ class DockPreferences {
         return false;
       }
     }
+    if (raw.containsKey('order') &&
+        (raw['order'] is! List ||
+            (raw['order'] as List).any((value) => value is! String))) {
+      return false;
+    }
     return true;
   }
 
@@ -172,7 +189,16 @@ class DockPreferences {
           autoHide == other.autoHide &&
           solidOpacity == other.solidOpacity &&
           frostedOpacity == other.frostedOpacity &&
-          liquidGlassOpacity == other.liquidGlassOpacity;
+          liquidGlassOpacity == other.liquidGlassOpacity &&
+          _sameOrder(other.order);
+
+  bool _sameOrder(List<String> other) {
+    if (order.length != other.length) return false;
+    for (var i = 0; i < order.length; i++) {
+      if (order[i] != other[i]) return false;
+    }
+    return true;
+  }
 
   @override
   int get hashCode => Object.hash(
@@ -183,5 +209,6 @@ class DockPreferences {
     solidOpacity,
     frostedOpacity,
     liquidGlassOpacity,
+    Object.hashAll(order),
   );
 }

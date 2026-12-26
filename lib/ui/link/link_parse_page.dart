@@ -31,6 +31,11 @@ class _LinkParsePageState extends State<LinkParsePage> {
     '视频号',
     '腾讯视频',
     'AcFun',
+    '爱奇艺',
+    '优酷',
+    '今日头条',
+    '乐视视频',
+    '百度视频',
     '微博',
     '网易云',
     'QQ 音乐',
@@ -501,6 +506,15 @@ class _LinkParsePageState extends State<LinkParsePage> {
     }
     if (host.contains('qq.com') && host.contains('v.')) return tr('腾讯视频');
     if (host.contains('acfun')) return tr('AcFun');
+    if (host.contains('iqiyi')) return tr('爱奇艺');
+    if (host.contains('youku') || host.contains('tudou')) return tr('优酷');
+    if (host.contains('toutiao')) return tr('今日头条');
+    if (host.contains('le.com') || host.contains('letv')) return tr('乐视视频');
+    if (host.contains('haokan.baidu') ||
+        host == 'v.baidu.com' ||
+        host.startsWith('v.baidu.')) {
+      return tr('百度视频');
+    }
     if (host.contains('weibo')) return tr('微博');
     if (host.contains('kuaishou') || host.contains('chenzhongtech')) {
       return tr('快手');

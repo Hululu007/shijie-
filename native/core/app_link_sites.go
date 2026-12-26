@@ -68,6 +68,9 @@ func resolveLinkSite(ctx context.Context, client *http.Client, address string) (
 	}
 	host := linkHostOf(address)
 	switch {
+	case linkIsCNVideoHost(host):
+		candidates, err := resolveCNVideoLink(ctx, client, address)
+		return candidates, true, err
 	case host == "b23.tv" || host == "bilibili.com" || strings.HasSuffix(host, ".bilibili.com"):
 		candidates, err := resolveBilibiliLink(ctx, client, address)
 		return candidates, true, err

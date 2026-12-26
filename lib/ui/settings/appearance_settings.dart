@@ -6,6 +6,7 @@ import '../../header_preferences.dart';
 import '../../local_store.dart';
 import '../../theme_color.dart';
 import '../app_scope.dart';
+import '../shell/app_shell.dart';
 import '../shell/navigation_dock.dart';
 import '../theme/motion.dart';
 import '../widgets/frosted_header.dart';
@@ -183,6 +184,7 @@ class AppearanceSettings extends StatelessWidget {
           ],
         ),
         _DockSection(store: store),
+        _DockOrderSection(store: store),
         _HeaderSection(store: store),
         GroupCard(
           children: [
@@ -428,47 +430,18 @@ class _DockSectionState extends State<_DockSection> {
     final previewPrefs = _draftOpacity == null
         ? prefs
         : prefs.withOpacity(_draftOpacity!, material);
+    final tabs = orderedAppTabs(
+      widget.store,
+      prefs.order,
+      television: AppScope.of(context).television,
+    );
     final destinations = [
-      NavigationDestination(
-        icon: const Icon(Icons.explore_outlined),
-        selectedIcon: const Icon(Icons.explore),
-        label: tr('发现'),
-      ),
-      if (widget.store.followTab)
+      for (final tab in tabs)
         NavigationDestination(
-          icon: const Icon(Icons.bookmark_border_rounded),
-          selectedIcon: const Icon(Icons.bookmark_rounded),
-          label: tr('追剧'),
+          icon: Icon(tab.icon),
+          selectedIcon: Icon(tab.selectedIcon),
+          label: tab.label,
         ),
-      if (widget.store.explorationPreferences.enabled)
-        NavigationDestination(
-          icon: const Icon(Icons.auto_awesome_outlined),
-          selectedIcon: const Icon(Icons.auto_awesome_rounded),
-          label: tr('探索'),
-        ),
-      if (widget.store.historyTab)
-        NavigationDestination(
-          icon: const Icon(Icons.history_rounded),
-          selectedIcon: const Icon(Icons.history_rounded),
-          label: tr('历史'),
-        ),
-      if (widget.store.parseTab)
-        NavigationDestination(
-          icon: const Icon(Icons.link_outlined),
-          selectedIcon: const Icon(Icons.link_rounded),
-          label: tr('解析'),
-        ),
-      if (widget.store.liveTab)
-        NavigationDestination(
-          icon: const Icon(Icons.live_tv_rounded),
-          selectedIcon: const Icon(Icons.live_tv_rounded),
-          label: tr('直播'),
-        ),
-      NavigationDestination(
-        icon: const Icon(Icons.person_outline_rounded),
-        selectedIcon: const Icon(Icons.person_rounded),
-        label: tr('我的'),
-      ),
     ];
     final selectedIndex = _previewIndex.clamp(0, destinations.length - 1);
     return GroupCard(
@@ -567,6 +540,108 @@ class _DockSectionState extends State<_DockSection> {
           label: (value) => '${(value * 100).round()}%',
           onPreview: (value) => setState(() => _draftOpacity = value),
           onChanged: (value) => _save(prefs.withOpacity(value, material)),
+        ),
+      ],
+    );
+  }
+}
+
+class _DockOrderSection extends StatelessWidget {
+  const _DockOrderSection({required this.store});
+
+  final LocalStore store;
+
+  Future<void> _open(BuildContext context) async {
+    final tabs = orderedAppTabs(
+      store,
+      store.dockPreferences.order,
+      television: AppScope.of(context).television,
+    );
+    final current = [...tabs];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                tr('底栏排序'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr('拖动右侧手柄调整已启用项目的位置'),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                height: (56.0 * current.length).clamp(120.0, 420.0).toDouble(),
+                child: ReorderableListView.builder(
+                  buildDefaultDragHandles: false,
+                  itemCount: current.length,
+                  onReorderItem: (oldIndex, newIndex) {
+                    setSheetState(() {
+                      current.insert(newIndex, current.removeAt(oldIndex));
+                    });
+                    saveSetting(
+                      context,
+                      () => store.setDockPreferences(
+                        store.dockPreferences.copyWith(
+                          order: [for (final tab in current) tab.name],
+                        ),
+                      ),
+                    );
+                  },
+                  itemBuilder: (context, index) {
+                    final tab = current[index];
+                    return ListTile(
+                      key: ValueKey('dock-order-${tab.name}'),
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      leading: Icon(tab.icon),
+                      title: Text(tab.label),
+                      trailing: ReorderableDragStartListener(
+                        index: index,
+                        child: const Icon(Icons.drag_handle_rounded),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tabs = orderedAppTabs(
+      store,
+      store.dockPreferences.order,
+      television: AppScope.of(context).television,
+    );
+    return GroupCard(
+      children: [
+        SettingsTile(
+          title: tr('底栏排序'),
+          subtitle: tabs.isEmpty
+              ? tr('没有可排序的底栏项目')
+              : [for (final tab in tabs) tab.label].join(' · '),
+          enabled: tabs.length > 1,
+          onTap: tabs.length > 1 ? () => _open(context) : null,
         ),
       ],
     );
