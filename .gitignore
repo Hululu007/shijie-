@@ -47,8 +47,8 @@ packages/*/pubspec.lock
 Thumbs.db
 desktop.ini
 .claude/settings.local.json
-
-/guoapp-sources/
+/HANDOFF.md
+HANDOFF.md
 
 /native/core/bundled/*
 !/native/core/bundled/.gitkeep
