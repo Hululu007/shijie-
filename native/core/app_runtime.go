@@ -129,7 +129,6 @@ type nativeInput struct {
 	Force     bool              `json:"force"`
 	Thumbnail bool              `json:"thumbnail"`
 	Bundled   bool              `json:"bundled"`
-	Version   string            `json:"version"`
 	Since     string            `json:"since"`
 	Account   json.RawMessage   `json:"account"`
 	Device    string            `json:"device"`
@@ -198,7 +197,6 @@ type nativeEngine struct {
 	cacheDirectory        string
 	defaultDownloads      string
 	mu                    sync.Mutex
-	installIDMu           sync.Mutex
 	catalogs              map[string][]LibraryDrama
 	catalogIndex          map[string]map[string]int
 	searchCacheMu         sync.RWMutex
@@ -616,8 +614,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.moduleRestore(input.Source)
 	case "moduleWrite":
 		return engine.moduleWrite(input.Source, input.Code, input.Manifest)
-	case "updateBundledModules":
-		return engine.updateBundledModules(ctx)
 	case "sourceDevices":
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":
@@ -753,10 +749,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	case "cast":
 		return engine.nativeCast(ctx, input)
-	case "checkUpdate":
-		return engine.checkUpdate(ctx, input.Version)
-	case "reportUsage":
-		return true, engine.reportUsage(ctx, input.Version)
 	default:
 		return nil, errors.New("不支持的应用操作")
 	}

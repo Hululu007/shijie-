@@ -214,7 +214,7 @@ void main() {
         'themeColor': 'teal',
         'followSystemColor': false,
         'autoExport': true,
-        'checkUpdates': false,
+        'televisionKeyboard': true,
         'sideBarExpanded': false,
         'followChecks.default': jsonEncode({
           first.id: [1000, 2],
@@ -235,7 +235,7 @@ void main() {
       expect(store.themeColor, ThemeColor.teal);
       expect(store.followSystemColor, isFalse);
       expect(store.autoExport, isTrue);
-      expect(store.checkUpdates, isFalse);
+      expect(store.televisionKeyboard, isTrue);
       expect(store.sideBarExpanded, isFalse);
 
       expect(store.preferences.getKeys(), {'sideBarExpanded', 'plugin_secret'});
@@ -573,7 +573,7 @@ void main() {
       await store.setFollowSystemColor(false);
       await store.setThemeColor(ThemeColor.violet);
       await store.setAutoExport(true);
-      await store.setShareUsage(false);
+      await store.setTelevisionKeyboard(true);
       final backup = await store.exportBackup();
       expect(backup, isNot(contains('stays-local')));
 
@@ -584,7 +584,7 @@ void main() {
       await store.setFollowSystemColor(true);
       await store.setThemeColor(ThemeColor.blue);
       await store.setAutoExport(false);
-      await store.setShareUsage(true);
+      await store.setTelevisionKeyboard(false);
       await store.importBackup(backup);
 
       final restarted = await restartStore(store);
@@ -595,7 +595,7 @@ void main() {
       expect(restarted.followSystemColor, isFalse);
       expect(restarted.themeColor, ThemeColor.violet);
       expect(restarted.autoExport, isTrue);
-      expect(restarted.shareUsage, isFalse);
+      expect(restarted.televisionKeyboard, isTrue);
       expect(restarted.preferences.getString('plugin_secret'), 'stays-local');
     });
 
@@ -903,7 +903,7 @@ void main() {
       ('another app', (data) => data['app'] = 'other'),
       ('an unknown theme mode', (data) => data['themeMode'] = 'sepia'),
       ('an unknown theme color', (data) => data['themeColor'] = 'gold'),
-      ('a non-boolean setting', (data) => data['checkUpdates'] = 'yes'),
+      ('a non-boolean setting', (data) => data['televisionKeyboard'] = 'yes'),
       ('a malformed module list', (data) => data['modules'] = ['../x']),
       ('a malformed source order', (data) => data['sourceOrder'] = ['../x']),
       (
@@ -1165,7 +1165,7 @@ void main() {
     });
     expect(leftover, ['locked.log']);
     expect(store.preferences.getKeys(), isEmpty);
-    await store.setCheckUpdates(false);
+    await store.setTelevisionKeyboard(false);
     expect(store.files.root.existsSync(), isFalse);
   });
 }

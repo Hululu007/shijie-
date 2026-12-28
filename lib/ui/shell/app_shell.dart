@@ -22,7 +22,6 @@ import '../live/live_page.dart';
 import '../link/link_parse_page.dart';
 import '../mine/mine_page.dart';
 import '../player/docked_playback_bar.dart';
-import '../update_prompt.dart';
 import '../modules/module_install.dart';
 import '../widgets/bar_button.dart';
 import 'navigation_dock.dart';
@@ -248,7 +247,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ).catchError((Object _) {}),
       );
       unawaited(offerRestoredModules(context, widget.store));
-      runStartupChecks(context, widget.store);
     });
   }
 

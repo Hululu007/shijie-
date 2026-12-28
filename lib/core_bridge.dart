@@ -23,7 +23,6 @@ import 'catalog_updates.dart';
 import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
-import 'app_update.dart';
 import 'sorani_account.dart';
 import 'source_modules.dart';
 import 'webview_bridge.dart';
@@ -351,7 +350,6 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
-  Future<bool> updateBundledModules() async => false;
   Future<Map<String, dynamic>> netdiskStatus() async => const {};
   Future<Map<String, dynamic>> netdiskLogin() async =>
       throw AppFailure('当前环境不支持网盘登录');
@@ -486,8 +484,6 @@ abstract class AppRepository {
     Episode episode, {
     int quality = 0,
   }) => resolve(drama, episode, quality: quality);
-  Future<AppUpdate?> checkUpdate(String version) async => null;
-  Future<void> reportUsage(String version) async {}
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
       true;
   Future<SoraniAccount> soraniAccount() async => const SoraniAccount();
@@ -1096,22 +1092,6 @@ class NativeRepository extends AppRepository {
   List<DownloadJob> _visibleDownloads = const [];
 
   @override
-  Future<AppUpdate?> checkUpdate(String version) async {
-    final result = await _call({'action': 'checkUpdate', 'version': version});
-    return result['available'] == true
-        ? AppUpdate(
-            version: result['version'] as String,
-            url: result['url'] as String,
-          )
-        : null;
-  }
-
-  @override
-  Future<void> reportUsage(String version) async {
-    await _call({'action': 'reportUsage', 'version': version});
-  }
-
-  @override
   Future<bool> sourceDevices(String source, {bool register = false}) async =>
       (await _call({
         'action': 'sourceDevices',
@@ -1496,16 +1476,6 @@ class NativeRepository extends AppRepository {
     _adminPermission();
     final result = await _call({'action': 'uninstallModule', 'source': id});
     _installSources(result['sources']);
-  }
-
-  @override
-  Future<bool> updateBundledModules() async {
-    final result = await _call({'action': 'updateBundledModules'});
-    if (result['updated'] == true) {
-      _installSources(result['sources']);
-      return true;
-    }
-    return false;
   }
 
   @override

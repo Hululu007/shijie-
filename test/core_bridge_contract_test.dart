@@ -68,7 +68,6 @@ List<Future<Object?> Function()> _requests(
     () => repository.prepareModule(),
     () => repository.installModule('token'),
     () => repository.uninstallModule('id'),
-    () => repository.updateBundledModules(),
     () => repository.netdiskStatus(),
     () => repository.netdiskLogin(),
     () => repository.netdiskLoginPoll('session'),
@@ -110,8 +109,6 @@ List<Future<Object?> Function()> _requests(
     () => repository.soraniAccount(),
     () => repository.soraniCaptcha(),
     () => repository.soraniLogout(),
-    () => repository.checkUpdate('1.0.0'),
-    () => repository.reportUsage('1.0.0'),
     () => repository.sourceDevices('hongguo'),
     () => repository.sourceDevices('hongguo', register: true),
   ];

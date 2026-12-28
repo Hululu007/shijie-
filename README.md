@@ -67,7 +67,7 @@ python scripts/build_android.py --abi arm64-v8a
 |---|---|
 | `-PemuAbi=x86_64` | 构建模拟器可用的包（`build.gradle.kts` 读取） |
 | `PACKAGE_NAME` 环境变量 | 覆盖 applicationId |
-| `PROJECT_URL` / `UPDATE_SERVER_URL` | 构建期 `-X` 注入 |
+| `PROJECT_URL` | 构建期 `--dart-define` 注入 |
 
 ## 站源模块
 

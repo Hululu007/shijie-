@@ -1053,8 +1053,6 @@ const englishTexts = <String, String>{
   '目录并发数': 'Catalog concurrency',
   '同时请求站源目录与更新的连接数': 'Concurrent requests for source catalogs and updates',
   '启动时检查更新': 'Check updates on launch',
-  '匿名使用统计': 'Anonymous usage stats',
-  '仅上报匿名编号、版本与平台': 'Only sends an anonymous ID, version and platform',
   '无法打开浏览器，链接已复制': 'Can\'t open the browser; link copied',
   '播放调试日记': 'Playback debug logs',
   '查看并复制运行与播放日志': 'View and copy app and playback logs',
@@ -1140,8 +1138,8 @@ const englishTexts = <String, String>{
       '**Do not promote or share this app, its installers, download links, or content obtained through it on any public platform (such as social media, short-video platforms, forums or public groups).**',
   '站源内容（包括其中的广告、链接、二维码、联系方式等）均由第三方提供，**请自行鉴别真伪，切勿轻信其中的充值、投资、博彩、兼职等信息**；**由此造成的任何财产损失，作者不承担任何责任**。':
       'Source content (including ads, links, QR codes and contact details) is provided by third parties. **Judge its authenticity yourself and never trust top-up, investment, gambling or side-job offers in it.** **The author is not responsible for any financial loss this causes.**',
-  '观看记录、追剧和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。':
-      'Watch history, follows, downloads and other data are stored only on this device. With "Anonymous usage stats" on, a random ID, version and platform are sent on launch to count users; you can turn this off in Settings › About.',
+  '观看记录、追剧和下载等数据只保存在本设备，不会上传。':
+      'Watch history, follows, downloads and other data are stored only on this device and are never uploaded.',
   '你应遵守所在地法律法规及各站点的服务条款，**不得将本应用用于违法或商业用途**；**因使用本应用产生的一切后果由你自行承担**。':
       'You must comply with local laws and each site\'s terms of service. **Do not use this app for illegal or commercial purposes.** **You bear all consequences of using this app.**',
   '本应用按「现状」提供，不对可用性、稳定性或适用性作任何保证，**作者不承担由此造成的任何直接或间接损失**。':
