@@ -80,7 +80,7 @@ python scripts/build_android.py --abi arm64-v8a
 - 站源统一走 `native/core/module_*.go` 的加载器，不在 Dart 侧直接拼请求。
 - 播放取流走 `resolveMedia`，播放地址不受模块 `hosts` 限制。
 - 分集标题里 ` · `（空格+U+00B7+空格）会被拆成线路分组。
-- 用户能感知的改动写入 `CHANGELOG.md` 当前版本一节。
+- 用户能感知的改动写入 `CHANGELOG.md` 当天日期（`## YYYY-MM-DD`）一节。
 - 未实机验证的改动标记为「开发快照」。
 
 ## 开发检查
