@@ -57,7 +57,7 @@ python scripts/build_windows.py
 python scripts/build_android.py --abi arm64-v8a
 ```
 
-`scripts/build_native.py` 会先把站源模块复制到 `native/core/bundled/`，再由 Go 的 `go:embed` 打进核心。默认内置红果，可用 `--bundle`、`BUNDLED_MODULES` 覆盖，或 `--no-bundle` 不内置。该目录和平台核心产物不入库。
+`scripts/build_native.py` 会先把站源模块复制到 `native/core/bundled/`，再由 Go 的 `go:embed` 打进核心。默认内置 `modules/` 下所有带 `manifest.json` 的模块目录，可用 `--bundle`、`BUNDLED_MODULES` 覆盖来源，或 `--no-bundle` 不内置。该目录和平台核心产物不入库。
 
 应用不预置任何在线模块仓库：用户在「我的 › 模块 › 模块仓库」自行添加。
 
@@ -71,7 +71,7 @@ python scripts/build_android.py --abi arm64-v8a
 
 ## 站源模块
 
-模块是运行时加载的 JS（两个文件：`manifest.json` + `main.js`），放进 `modules/<标识>/` 后重新执行 `build_native.py` 即随包内置。
+模块是运行时加载的 JS（两个文件：`manifest.json` + `main.js`）。把模块目录放进 `modules/<标识>/` 后重新执行 `build_native.py`，该目录会随包内置；`modules/` 下每个带 `manifest.json` 的子目录都会被收进安装包。
 
 模块可声明 `customAction`，在长按站源时挂一个自定义面板（换源、设置等），契约见 `modules/` 内已有实现。
 

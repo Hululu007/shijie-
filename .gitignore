@@ -53,6 +53,7 @@ HANDOFF.md
 /native/core/bundled/*
 !/native/core/bundled/.gitkeep
 /bundled-modules/
+/modules/
 # Widget Preview related
 .widget_preview/
 

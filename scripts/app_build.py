@@ -55,11 +55,17 @@ app = AppBuild()
 
 
 def _default_module_packages():
-    directory = ROOT.parent.parent / '影视模块' / '我的源' / '短剧'
-    matches = sorted(directory.glob('hongguo-*.zip'))
-    if len(matches) != 1:
-        raise SystemExit(f'{directory} 必须有且只有一个 hongguo 模块 ZIP')
-    yield matches[0], 'hongguo'
+    directory = ROOT / 'modules'
+    if not directory.is_dir():
+        raise SystemExit(f'缺少模块目录：{directory}')
+    found = 0
+    for child in sorted(directory.iterdir()):
+        if not (child / 'manifest.json').is_file():
+            continue
+        found += 1
+        yield child, None
+    if not found:
+        raise SystemExit(f'{directory} 里没有可内置的模块（需要 manifest.json）')
 
 
 def _stage_module(source, staging, expected_id=None):
