@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -127,7 +128,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
 
   void _scrollWithWheel(PointerSignalEvent event) {
     if (event is! PointerScrollEvent ||
-        event.kind != PointerDeviceKind.mouse ||
+        desktopPlatform && event.kind != PointerDeviceKind.mouse ||
         event.scrollDelta.dx != 0 ||
         event.scrollDelta.dy == 0) {
       return;
@@ -141,15 +142,20 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     final delta = axisDirectionIsReversed(position.axisDirection)
         ? -event.scrollDelta.dy
         : event.scrollDelta.dy;
+    if (desktopPlatform) {
+      GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+        position.pointerScroll(delta);
+        event.respond(allowPlatformDefault: false);
+      });
+      return;
+    }
     final target = (position.pixels + delta).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
     );
     if (target == position.pixels) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
-      position.pointerScroll(delta);
-      event.respond(allowPlatformDefault: false);
-    });
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {});
+    position.jumpTo(target);
   }
 
   @override
@@ -294,7 +300,8 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
         ],
       ),
     );
-    return desktopPlatform && !television
+    final android = defaultTargetPlatform == TargetPlatform.android;
+    return (desktopPlatform || android) && !television
         ? Listener(
             behavior: HitTestBehavior.opaque,
             onPointerSignal: _scrollWithWheel,

@@ -3,17 +3,19 @@
 ## 提交前
 
 - 用户能感知的改动在 `CHANGELOG.md` 当前版本一节补一条。
-- 界面改动不写单元测试，在提交说明里写清在哪个平台、哪个页面验证过。
+- 界面改动不写 UI 单元测试；提交说明写清平台、页面和需要实机验收的内容。
+- 未实机验证的改动标记为「开发快照」，用户确认后再移除。
 - 不新增解释性代码注释，靠命名和模块边界表达意图。
-- 不要提交 `android/app/src/main/jniLibs` 里的核心库，也不要提交
-  `native/core/bundled/`（构建时自动生成）。
+- 不要提交 `android/app/src/main/jniLibs` 里的核心库，也不要提交 `native/core/bundled/`（构建时自动生成）。
 
 ## 代码检查
 
 ```bash
-flutter analyze
+flutter analyze lib test
 cd native && go build ./... && go test ./core
 ```
+
+界面实机验收由用户完成。除非当前任务明确要求，不主动启动应用、模拟窗口或播放操作，也不额外测试安装包。
 
 ## 站源模块
 

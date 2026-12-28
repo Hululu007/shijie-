@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -55,6 +56,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   var _displayMode = 'auto';
   var _television = false;
   var _phone = false;
+  int? _windowBackdrop;
   (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
@@ -470,6 +472,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                 ),
                 child: Builder(
                   builder: (context) {
+                    if (defaultTargetPlatform == TargetPlatform.windows) {
+                      final rgb =
+                          Theme.of(context).scaffoldBackgroundColor.toARGB32() &
+                          0xffffff;
+                      if (rgb != _windowBackdrop) {
+                        _windowBackdrop = rgb;
+                        unawaited(AppDevice.setWindowBackdrop(rgb));
+                      }
+                    }
                     final phone =
                         AppScope.formFactorOf(context) == FormFactor.phone;
                     if (phone != _phone) {

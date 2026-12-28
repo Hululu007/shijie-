@@ -37,6 +37,7 @@ class FlutterWindow : public Win32Window {
 
   void SetFullScreen(bool enabled);
   void SyncChildSize();
+  void FlushChildResize();
   bool ResizeChildView(int left, int top, int width, int height);
   void ScheduleResizeRecovery();
   void CancelResizeRecovery();
@@ -63,6 +64,8 @@ class FlutterWindow : public Win32Window {
   int child_resize_defer_depth_ = 0;
   bool deferred_child_resize_ = false;
   bool in_size_move_ = false;
+  bool child_resize_queued_ = false;
+  COLORREF window_backdrop_ = GetSysColor(COLOR_WINDOW);
   bool has_resize_timeout_ = false;
   std::chrono::steady_clock::time_point last_resize_timeout_{};
   bool resize_recovery_pending_ = false;

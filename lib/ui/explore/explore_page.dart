@@ -786,8 +786,8 @@ class ExplorePageState extends State<ExplorePage> {
       title: tr('{0}标题行数', [tr(layout.label)]),
       options: [
         ChoiceOption(_autoTitleLinesChoice, _titleLinesLabel(null)),
-        ChoiceOption(0, tr('0行 · 隐藏')),
-        for (var n = 1; n <= 3; n++) ChoiceOption(n, _titleLinesLabel(n)),
+        ChoiceOption(0, tr('隐藏')),
+        for (var n = 1; n <= 4; n++) ChoiceOption(n, _titleLinesLabel(n)),
       ],
       selected: current ?? _autoTitleLinesChoice,
       grid: ChoiceGrid.sources,
@@ -1042,6 +1042,7 @@ class ExplorePageState extends State<ExplorePage> {
           columns: store.exploreLayoutColumns(layout),
           wideCovers: layout == ExploreLayout.wideGrid,
           titleLines: _resolvedGridTitleLines(context, items, width, layout),
+          animateAutoColumns: true,
           onOpen: (drama) => _open(drama, tab),
           onMore: onMore,
         ),
@@ -1092,7 +1093,6 @@ class ExplorePageState extends State<ExplorePage> {
           layout,
         );
         final form = AppScope.formFactorOf(context);
-        final size = MediaQuery.sizeOf(context);
         final scaler = MediaQuery.textScalerOf(context);
         final grid =
             layout == ExploreLayout.grid || layout == ExploreLayout.wideGrid
@@ -1105,24 +1105,29 @@ class ExplorePageState extends State<ExplorePage> {
                 titleLines: gridTitleLines,
               )
             : null;
+        final desktopGrid = desktop && grid != null;
         final geometry = (
           layout,
           form,
-          width,
-          size,
+          desktopGrid
+              ? (grid.crossAxisCount, gridTitleLines)
+              : (width, MediaQuery.sizeOf(context)),
           scaler,
           chosenColumns,
           subtitle,
           titleLines,
         );
         final topPadding = desktop ? 16.0 : 8.0;
+        final height = constraints.maxHeight - topPadding;
+        final resizing = width != view.width || height != view.height;
+        final geometryChanged = view.geometry != geometry;
         if (view.anchorId case final String id
-            when view.geometry != geometry && !view.jumpToCenter) {
+            when geometryChanged && !view.jumpToCenter) {
           view.centerOn(id);
         }
         view
           ..geometry = geometry
-          ..height = constraints.maxHeight - topPadding
+          ..height = height
           ..width = width
           ..layout = layout
           ..columns = chosenColumns
@@ -1227,7 +1232,7 @@ class ExplorePageState extends State<ExplorePage> {
           });
         }
 
-        rememberPosition();
+        if (!desktopGrid || !resizing || geometryChanged) rememberPosition();
         return Stack(
           children: [
             AutoLoadMore(

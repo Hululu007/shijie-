@@ -1,24 +1,31 @@
-# 参与开发
+# 开发
 
 ## 环境
 
 - Flutter 3.47.9（`pubspec.yaml` 的 `environment.sdk` 见实际约束）
 - Go 1.24+
 - Android：SDK 36 + NDK 28.2.13676358、JDK 21
-- 可选：Xcode 15+（iOS/macOS）、Visual Studio 2022 + MinGW-w64（Windows）
+- Windows：Visual Studio 2022 C++ 工具链
+- 可选：Xcode 15+（iOS/macOS）、MinGW-w64（Windows Go 核心）
 
 ## 构建
 
 ```bash
 flutter pub get
 
-# Go 核心
+# Android Go 核心
 export ANDROID_HOME=/path/to/Android-SDK
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358
 python scripts/build_native.py --platform android --abi arm64-v8a
 
-# 安装包
+# APK
 flutter build apk --release --target-platform android-arm64
+
+# Windows 安装包
+python scripts/build_windows.py
+
+# Android APK（脚本会构建 Go 核心并复制到 dist/android）
+python scripts/build_android.py --abi arm64-v8a
 ```
 
 `scripts/build_native.py --platform windows --abi` 同理可出桌面核心。
@@ -38,10 +45,12 @@ Go 核心产物不入库（`android/app/src/main/jniLibs/`、`windows/runner/*.d
 ## 改动约定
 
 - 用户能感知的改动在 `CHANGELOG.md` 当前版本一节补一条。
-- 界面改动不写单元测试，在 PR 里写清在哪个平台、哪个页面验证过。
+- 界面改动不写 UI 单元测试，在 PR 里写清平台、页面和需要实机验收的内容。
+- 未实机验证的改动标记为「开发快照」，用户确认后再移除。
 - 不新增解释性代码注释，靠命名和模块边界表达意图。
 - 不要提交 `android/app/src/main/jniLibs` 里的核心库。
 - 新增 `AppRepository` 方法时带默认实现，避免所有测试替身同步修改。
+- 界面实机验收由用户完成。除非当前任务明确要求，不主动启动应用、模拟窗口或播放操作，也不额外测试安装包。
 
 ## 合并上游
 
@@ -66,8 +75,8 @@ git merge upstream/main
 
 ```bash
 cd native && go test ./... -count=1     # Go 核心
-flutter analyze                          # Dart
-flutter build windows --debug            # 改了 C++ 必须过这一步
+flutter analyze lib test                  # Dart
+flutter build windows --release          # 改了 C++ 必须过这一步
 ```
 
 冲突集中在这些被上游频繁改动、同时我们又改过行为的文件：

@@ -14,6 +14,9 @@ import 'drama_tile.dart';
 import 'focus_ring.dart';
 import 'motion/motion_widgets.dart';
 
+int _windowAutoColumns(double width) =>
+    ((width + 18) / (192 + 18)).round().clamp(2, 16);
+
 (int, double, double) _gridLayout(
   BuildContext context,
   double width,
@@ -28,11 +31,7 @@ import 'motion/motion_widgets.dart';
       20.0,
       12.0,
     ),
-    FormFactor.window => (
-      math.max(2, ((width + 18) / 178).floor()),
-      18.0,
-      12.0,
-    ),
+    FormFactor.window => (_windowAutoColumns(width), 18.0, 12.0),
     FormFactor.pad => ((width / 180).floor().clamp(4, 9), 18.0, 10.0),
   };
   final columns = switch ((override, wideCovers, form)) {
@@ -114,12 +113,14 @@ class DramaSliverGrid extends StatelessWidget {
     this.columns = 0,
     this.wideCovers = false,
     this.titleLines = 1,
+    this.animateAutoColumns = false,
   });
 
   /// 自定义列数；0 表示按屏幕宽度自动。
   final int columns;
   final bool wideCovers;
   final int titleLines;
+  final bool animateAutoColumns;
   final bool exploreBlur;
   final String? heroScope;
   final String? Function(Drama drama)? subtitleOf;
@@ -144,7 +145,7 @@ class DramaSliverGrid extends StatelessWidget {
       wideCovers: wideCovers,
       titleLines: titleLines,
     );
-    return SliverGrid.builder(
+    final grid = SliverGrid.builder(
       gridDelegate: delegate,
       itemCount: items.length,
       itemBuilder: (context, index) {
@@ -181,6 +182,22 @@ class DramaSliverGrid extends StatelessWidget {
           child: tile,
         );
       },
+    );
+    if (!animateAutoColumns ||
+        columns != 0 ||
+        AppScope.formFactorOf(context) != FormFactor.window) {
+      return grid;
+    }
+    final count = delegate.crossAxisCount.toDouble();
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: count),
+      duration: Motion.of(context, Motion.short),
+      curve: Motion.enter,
+      builder: (_, value, child) => SliverOpacity(
+        opacity: 1 - (count - value).abs().clamp(0.0, 1.0) * 0.12,
+        sliver: child,
+      ),
+      child: grid,
     );
   }
 }
@@ -414,12 +431,11 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
               padding: padding,
               gridDelegate: delegate,
               itemCount: rows * delegate.crossAxisCount,
-              itemBuilder: (context, _) =>
-                  _SkeletonTile(
-                    fill: fill,
-                    showSubtitle: widget.showSubtitle,
-                    titleLines: widget.titleLines,
-                  ),
+              itemBuilder: (context, _) => _SkeletonTile(
+                fill: fill,
+                showSubtitle: widget.showSubtitle,
+                titleLines: widget.titleLines,
+              ),
             ),
           );
         },

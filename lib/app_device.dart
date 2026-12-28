@@ -130,6 +130,12 @@ class AppDevice {
     return releaseOrientation();
   }
 
+  static Future<void> setWindowBackdrop(int rgb) async {
+    try {
+      await channel.invokeMethod<void>('setWindowBackdrop', rgb);
+    } catch (_) {}
+  }
+
   static Future<void> releaseOrientation() => setPlayerOrientation(
     _phoneMode ? PlayerOrientation.lockedPortrait : PlayerOrientation.auto,
   );

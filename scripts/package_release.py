@@ -208,6 +208,7 @@ def package_windows_installer(bundle, bundle_executable):
     target = output / f'{base_name}.exe'
     if not target.is_file():
         raise SystemExit('Windows 安装包没有生成：' + str(target))
+    run(['icacls', target, '/setintegritylevel', 'M'])
     return target
 
 
