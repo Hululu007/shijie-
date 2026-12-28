@@ -167,15 +167,17 @@ func registerTVBoxSitesLocked(sub *tvboxSubscriptionState) []string {
 		}
 		Unregister(id)
 		Register(SourceDescriptor{
-			ID:             id,
-			Name:           siteCopy.Name,
-			Description:    "订阅源（" + string(siteCopy.Kind) + "）",
-			Group:          group,
-			GroupName:      groupName,
-			Aliases:        aliases,
-			BaseURL:        strings.TrimSpace(siteCopy.API),
-			SkipVIPPrompt:  true,
-			NoHostRotation: true,
+			ID:                id,
+			Name:              siteCopy.Name,
+			Description:       "订阅源（" + string(siteCopy.Kind) + "）",
+			Adult:             siteCopy.Adult,
+			Group:             group,
+			GroupName:         groupName,
+			Aliases:           aliases,
+			BaseURL:           strings.TrimSpace(siteCopy.API),
+			AllowEmptyCatalog: len(siteCopy.ExcludedCategories) > 0,
+			SkipVIPPrompt:     true,
+			NoHostRotation:    true,
 		}, func(host Host) Provider {
 			return &tvboxProvider{id: id, site: siteCopy, spider: spiderCopy, host: host}
 		})

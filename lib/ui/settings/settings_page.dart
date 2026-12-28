@@ -20,6 +20,32 @@ import 'settings_sections.dart';
 
 typedef _Subpage = ({String title, WidgetBuilder body});
 
+class _SettingsSearchTarget {
+  const _SettingsSearchTarget({
+    required this.id,
+    required this.group,
+    required this.label,
+    this.terms = const [],
+  });
+
+  final String id;
+  final SettingsGroup group;
+  final String label;
+  final List<String> terms;
+}
+
+class _SettingsSearchResult {
+  const _SettingsSearchResult({
+    required this.id,
+    required this.group,
+    this.target,
+  });
+
+  final String id;
+  final SettingsGroup group;
+  final _SettingsSearchTarget? target;
+}
+
 void openUsers(BuildContext context, LocalStore store) => openPage<void>(
   context,
   (context) => settingsSplit(context)
@@ -111,6 +137,9 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  static const _groupTileMinHeight = 68.0;
+  static const _sidebarGroupTileHeight = 58.0;
+
   ResourceSettingsEditor? _editor;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'settings-groups',
@@ -121,6 +150,8 @@ class _SettingsPageState extends State<SettingsPage> {
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
+  final _searchFocus = <String, FocusNode>{};
+  final _targetKeys = <String, GlobalKey>{};
   late var _group = widget.initialGroup;
   _Subpage? _subpage;
   FocusNode? _opener;
@@ -146,6 +177,8 @@ class _SettingsPageState extends State<SettingsPage> {
     '清晰度': SettingsGroup.playback,
     '画质': SettingsGroup.playback,
     '解码': SettingsGroup.playback,
+    '持续刷新': SettingsGroup.playback,
+    '车机': SettingsGroup.playback,
     '预开': SettingsGroup.playback,
     '预加载': SettingsGroup.playback,
     '自动追剧': SettingsGroup.playback,
@@ -198,6 +231,261 @@ class _SettingsPageState extends State<SettingsPage> {
     '崩溃': SettingsGroup.diagnostics,
   };
 
+  static const _searchTargets = <_SettingsSearchTarget>[
+    _SettingsSearchTarget(
+      id: 'appearance.language',
+      group: SettingsGroup.appearance,
+      label: '语言',
+      terms: ['language'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.theme',
+      group: SettingsGroup.appearance,
+      label: '主题模式',
+      terms: ['主题', '颜色', '深色', 'oled', 'theme', 'color', 'dark'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.frosted',
+      group: SettingsGroup.appearance,
+      label: '毛玻璃皮肤',
+      terms: ['玻璃', 'frosted', 'glass'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.pureBlack',
+      group: SettingsGroup.appearance,
+      label: '纯黑深色模式',
+      terms: ['纯黑', 'oled', 'pure black'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.systemColor',
+      group: SettingsGroup.appearance,
+      label: '跟随系统取色',
+      terms: ['取色', '强调色', 'system color', 'accent'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.displayMode',
+      group: SettingsGroup.appearance,
+      label: '界面模式',
+      terms: ['显示模式', 'interface mode', 'display mode'],
+    ),
+    _SettingsSearchTarget(
+      id: 'appearance.dockOrder',
+      group: SettingsGroup.appearance,
+      label: '底栏排序',
+      terms: ['底栏', 'bottom bar', 'navigation'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.speed',
+      group: SettingsGroup.playback,
+      label: '默认倍速',
+      terms: ['倍速', 'speed', 'playback speed'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.quality',
+      group: SettingsGroup.playback,
+      label: '默认清晰度',
+      terms: ['清晰度', '画质', 'quality', 'resolution'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.decoder',
+      group: SettingsGroup.playback,
+      label: '解码方式',
+      terms: ['解码', '硬解', '软解', 'decoder', 'hardware', 'software'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.frameRefresh',
+      group: SettingsGroup.playback,
+      label: '持续刷新界面',
+      terms: ['车机', '刷新', 'display refresh', 'car'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.preopen',
+      group: SettingsGroup.playback,
+      label: '预开下一集',
+      terms: ['预开', 'pre-open', 'preopen'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.preload',
+      group: SettingsGroup.playback,
+      label: '预加载下一集',
+      terms: ['预加载', 'preload'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.autoAdvance',
+      group: SettingsGroup.playback,
+      label: '播完自动下一集',
+      terms: ['自动下一集', 'auto-play', 'autoplay'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.autoFollow',
+      group: SettingsGroup.playback,
+      label: '自动追剧',
+      terms: ['追剧', 'auto-follow', 'follow'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.route',
+      group: SettingsGroup.playback,
+      label: '播放失败自动换线路',
+      terms: ['换线路', 'route', 'retry'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.landscape',
+      group: SettingsGroup.playback,
+      label: '横屏视频默认横屏播放',
+      terms: ['横屏', 'landscape'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.directPlay',
+      group: SettingsGroup.playback,
+      label: '点开剧集直接播放',
+      terms: ['直接播放', 'direct play'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.gesture',
+      group: SettingsGroup.playback,
+      label: '滑动调节亮度/音量',
+      terms: ['滑动', '亮度', '音量', 'gesture', 'brightness', 'volume'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.background',
+      group: SettingsGroup.playback,
+      label: '后台播放',
+      terms: ['后台', 'background'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.pictureInPicture',
+      group: SettingsGroup.playback,
+      label: '离开应用时自动小窗',
+      terms: ['小窗', '画中画', 'picture-in-picture', 'pip'],
+    ),
+    _SettingsSearchTarget(
+      id: 'playback.alwaysOnTop',
+      group: SettingsGroup.playback,
+      label: '窗口置顶',
+      terms: ['置顶', 'always on top'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.quality',
+      group: SettingsGroup.download,
+      label: '默认画质',
+      terms: ['下载画质', 'download quality'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.vip',
+      group: SettingsGroup.download,
+      label: '默认包含 VIP 集',
+      terms: ['vip'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.followUpdates',
+      group: SettingsGroup.download,
+      label: '自动下载追更新集',
+      terms: ['更新集', 'auto download', 'new episodes'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.wifiOnly',
+      group: SettingsGroup.download,
+      label: '自动下载仅限 Wi-Fi',
+      terms: ['wifi', 'wi-fi'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.schedule',
+      group: SettingsGroup.download,
+      label: '自动下载时段',
+      terms: ['时段', 'schedule', 'charging'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.danmaku',
+      group: SettingsGroup.download,
+      label: '下载时同时缓存弹幕',
+      terms: ['弹幕', 'danmaku'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.concurrency',
+      group: SettingsGroup.download,
+      label: '同时下载数量',
+      terms: ['并发', 'concurrent', 'concurrency'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.speedLimit',
+      group: SettingsGroup.download,
+      label: '下载限速',
+      terms: ['限速', 'speed limit'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.bySource',
+      group: SettingsGroup.download,
+      label: '按站源分类保存',
+      terms: ['站源分类', 'source folder'],
+    ),
+    _SettingsSearchTarget(
+      id: 'download.autoExport',
+      group: SettingsGroup.download,
+      label: '下载完成后自动导出',
+      terms: ['导出', 'export'],
+    ),
+    _SettingsSearchTarget(
+      id: 'storage.directory',
+      group: SettingsGroup.storage,
+      label: '当前下载目录',
+      terms: ['存储目录', '下载目录', 'folder', 'directory'],
+    ),
+    _SettingsSearchTarget(
+      id: 'storage.cache',
+      group: SettingsGroup.storage,
+      label: '清理缓存',
+      terms: ['缓存', 'cache'],
+    ),
+    _SettingsSearchTarget(
+      id: 'storage.deleteAll',
+      group: SettingsGroup.storage,
+      label: '删除全部数据',
+      terms: ['清理', '删除数据', 'delete data'],
+    ),
+    _SettingsSearchTarget(
+      id: 'backup.webdav',
+      group: SettingsGroup.backup,
+      label: 'WebDAV 云同步',
+      terms: ['webdav', '云同步', 'cloud sync'],
+    ),
+    _SettingsSearchTarget(
+      id: 'backup.export',
+      group: SettingsGroup.backup,
+      label: '导出备份',
+      terms: ['备份', 'backup', 'export backup'],
+    ),
+    _SettingsSearchTarget(
+      id: 'proxy.mode',
+      group: SettingsGroup.proxy,
+      label: '连接方式',
+      terms: ['代理', 'proxy', 'connection'],
+    ),
+    _SettingsSearchTarget(
+      id: 'proxy.address',
+      group: SettingsGroup.proxy,
+      label: '代理地址',
+      terms: ['socks', 'proxy address'],
+    ),
+    _SettingsSearchTarget(
+      id: 'diagnostics.playbackLog',
+      group: SettingsGroup.diagnostics,
+      label: '播放调试日记',
+      terms: ['日记', '日志', 'log', 'debug'],
+    ),
+    _SettingsSearchTarget(
+      id: 'diagnostics.crash',
+      group: SettingsGroup.diagnostics,
+      label: '崩溃与退出记录',
+      terms: ['崩溃', 'crash', 'exit'],
+    ),
+    _SettingsSearchTarget(
+      id: 'diagnostics.modules',
+      group: SettingsGroup.diagnostics,
+      label: '模块调试',
+      terms: ['模块', 'module diagnostics'],
+    ),
+  ];
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -214,6 +502,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _detailScope.dispose();
     _search.dispose();
     for (final node in _groupFocus) {
+      node.dispose();
+    }
+    for (final node in _searchFocus.values) {
       node.dispose();
     }
     super.dispose();
@@ -239,21 +530,27 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.slacking =>
         Platform.isWindows ? tr('老板键开关、小窗贴边隐藏') : tr('老板键开关'),
       SettingsGroup.download =>
-        Platform.isAndroid ? '默认画质、同时下载数量、自动导出' : '默认画质、VIP 集、同时下载数量',
-      SettingsGroup.storage => '下载目录、清理缓存、删除全部数据',
-      SettingsGroup.backup => '本地备份与恢复、WebDAV 网盘备份',
-      SettingsGroup.proxy => '连接方式、代理地址',
-      SettingsGroup.users => '当前：${store.profile.name}',
-      SettingsGroup.diagnostics => '播放调试日记、备份与恢复',
+        Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
+      SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
+      SettingsGroup.backup => tr('本地备份与恢复、WebDAV 网盘备份'),
+      SettingsGroup.proxy => tr('连接方式、代理地址'),
+      SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
+      SettingsGroup.diagnostics => tr('播放调试日记、备份与恢复'),
     };
   }
 
-  Widget _section(SettingsGroup group) => SettingsSection(
-    group: group,
-    store: widget.store,
-    editor: _editor!,
-    open: _open,
-  );
+  Widget _section(SettingsGroup group) {
+    for (final target in _searchTargets) {
+      _targetKey(target.id);
+    }
+    return SettingsSection(
+      group: group,
+      store: widget.store,
+      editor: _editor!,
+      open: _open,
+      targetKeys: _targetKeys,
+    );
+  }
 
   void _open(String title, WidgetBuilder body) {
     if (!settingsSplit(context)) {
@@ -284,20 +581,79 @@ class _SettingsPageState extends State<SettingsPage> {
     });
   }
 
-  List<SettingsGroup> _searchResults(String query) {
+  GlobalKey _targetKey(String id) => _targetKeys.putIfAbsent(id, GlobalKey.new);
+
+  FocusNode _searchFocusNode(String id) =>
+      _searchFocus.putIfAbsent(id, FocusNode.new);
+
+  List<_SettingsSearchResult> _searchResults(String query) {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return const [];
-    final hits = <SettingsGroup>{};
+    final hits = <_SettingsSearchResult>[];
+    final targetGroups = <SettingsGroup>{};
+    final television = AppScope.of(context).television;
+    for (final target in _searchTargets) {
+      if (!target.group.visibleFor(television: television)) continue;
+      final words = [target.label, tr(target.label), ...target.terms];
+      if (words.any((word) => word.toLowerCase().contains(q))) {
+        hits.add(
+          _SettingsSearchResult(
+            id: target.id,
+            group: target.group,
+            target: target,
+          ),
+        );
+        targetGroups.add(target.group);
+      }
+    }
     for (final group in SettingsGroup.values) {
       if (group.label.contains(q) ||
           _summary(group).toLowerCase().contains(q)) {
-        hits.add(group);
+        if (!targetGroups.contains(group)) {
+          hits.add(_SettingsSearchResult(id: group.name, group: group));
+        }
       }
     }
     for (final entry in _searchIndex.entries) {
-      if (entry.key.contains(q)) hits.add(entry.value);
+      if (entry.key.contains(q) && !targetGroups.contains(entry.value)) {
+        if (!hits.any((result) => result.group == entry.value)) {
+          hits.add(
+            _SettingsSearchResult(id: entry.value.name, group: entry.value),
+          );
+        }
+      }
     }
-    return hits.toList();
+    return hits;
+  }
+
+  void _revealTarget(String? id) {
+    if (id == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final targetContext = _targetKeys[id]?.currentContext;
+      if (targetContext == null) return;
+      Scrollable.ensureVisible(
+        targetContext,
+        alignment: 0.12,
+        duration: Motion.of(context, Motion.medium),
+      );
+    });
+  }
+
+  void _openSearchResult(_SettingsSearchResult result) {
+    _search.clear();
+    if (settingsSplit(context)) {
+      setState(() {
+        _query = '';
+        _group = result.group;
+        _subpage = null;
+        _opener = null;
+      });
+      _revealTarget(result.target?.id);
+      return;
+    }
+    setState(() => _query = '');
+    _openGroup(result.group, target: result.target?.id);
   }
 
   Widget _searchField({required bool television}) => Padding(
@@ -313,7 +669,7 @@ class _SettingsPageState extends State<SettingsPage> {
         controller: _search,
         onChanged: (value) => setState(() => _query = value),
         decoration: InputDecoration(
-          hintText: '查找设置项',
+          hintText: tr('查找设置项'),
           prefixIcon: const Icon(Icons.search_rounded, size: 20),
           suffixIcon: _query.isEmpty
               ? null
@@ -412,35 +768,35 @@ class _SettingsPageState extends State<SettingsPage> {
                           icon: group.icon,
                           title: group.label,
                           subtitle: _summary(group),
-                          minHeight: 58,
+                          minHeight: _groupTileMinHeight,
                           onTap: () => _openGroup(group),
                         ),
                       ],
                     ],
                   )
                 else if (results.isEmpty)
-                  const Center(
+                  Center(
                     child: Padding(
                       padding: EdgeInsets.only(top: 48),
-                      child: Text('没有匹配的设置项'),
+                      child: Text(tr('没有匹配的设置项')),
                     ),
                   )
                 else
                   GroupCard(
                     spacing: 0,
                     children: [
-                      for (final (index, group) in results.indexed) ...[
+                      for (final (index, result) in results.indexed) ...[
                         if (index > 0) const PanelDivider(),
                         SettingsTile(
-                          icon: group.icon,
-                          title: group.label,
-                          subtitle: _summary(group),
-                          minHeight: 58,
-                          onTap: () {
-                            _search.clear();
-                            setState(() => _query = '');
-                            _openGroup(group);
-                          },
+                          icon: result.group.icon,
+                          title: result.target == null
+                              ? result.group.label
+                              : tr(result.target!.label),
+                          subtitle: result.target == null
+                              ? _summary(result.group)
+                              : result.group.label,
+                          minHeight: _groupTileMinHeight,
+                          onTap: () => _openSearchResult(result),
                         ),
                       ],
                     ],
@@ -453,14 +809,23 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  void _openGroup(SettingsGroup group) => openPage<void>(
+  void _openGroup(SettingsGroup group, {String? target}) => openPage<void>(
     context,
     (_) => Scaffold(
       appBar: AppBar(title: Text(group.label)),
       body: OperationBackdrop(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-          children: [_section(group)],
+        child: Builder(
+          builder: (context) {
+            if (target != null) {
+              WidgetsBinding.instance.addPostFrameCallback(
+                (_) => _revealTarget(target),
+              );
+            }
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              children: [_section(group)],
+            );
+          },
         ),
       ),
     ),
@@ -572,29 +937,33 @@ class _SettingsPageState extends State<SettingsPage> {
     if (query.isNotEmpty) {
       final results = _searchResults(query);
       if (results.isEmpty) {
-        return const [
+        return [
           Padding(
             padding: EdgeInsets.only(top: 16),
-            child: Center(child: Text('没有匹配的设置项')),
+            child: Center(child: Text(tr('没有匹配的设置项'))),
           ),
         ];
       }
       return [
-        for (final group in results)
+        for (final result in results)
           Padding(
             padding: const EdgeInsets.only(top: 8),
             child: SettingsGroupItem(
-              key: ValueKey('settings-search-${group.name}'),
-              label: group.label,
-              selected: group == _group,
-              focusNode: _groupFocus[group.index],
-              autofocus: television && group == _group,
-              onTap: () {
-                _search.clear();
-                setState(() => _query = '');
-                _select(group);
-              },
-              onFocus: television ? () => _select(group) : null,
+              key: ValueKey('settings-search-${result.id}'),
+              label: result.target == null
+                  ? result.group.label
+                  : tr(result.target!.label),
+              height: _sidebarGroupTileHeight,
+              selected: result.group == _group,
+              focusNode: _searchFocusNode(result.id),
+              autofocus: television && result == results.first,
+              onTap: () => _openSearchResult(result),
+              onFocus: television
+                  ? () {
+                      _select(result.group);
+                      _revealTarget(result.target?.id);
+                    }
+                  : null,
             ),
           ),
       ];
@@ -607,6 +976,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: SettingsGroupItem(
               key: ValueKey('settings-${group.name}'),
               label: group.label,
+              height: _sidebarGroupTileHeight,
               selected: group == _group,
               focusNode: _groupFocus[group.index],
               autofocus: television && group == _group,

@@ -108,7 +108,7 @@ func resolveLinkSite(ctx context.Context, client *http.Client, address string) (
 		candidates, err := resolveWeiboLink(ctx, client, address)
 		return candidates, true, err
 	}
-	return nil, false, nil
+	return resolvePublicVideoLinkSite(ctx, client, address)
 }
 
 func linkResolveRedirect(ctx context.Context, client *http.Client, address, userAgent string) (string, error) {
@@ -249,6 +249,11 @@ func resolveBilibiliLink(ctx context.Context, client *http.Client, address strin
 	aid := ""
 	if match := linkBilibiliAVPattern.FindStringSubmatch(final); len(match) == 2 {
 		aid = match[1]
+	} else if parsed, err := url.Parse(final); err == nil &&
+		strings.EqualFold(parsed.Hostname(), "player.bilibili.com") && parsed.Path == "/player.html" {
+		if id := linkInt(parsed.Query().Get("aid")); id > 0 {
+			aid = strconv.FormatInt(id, 10)
+		}
 	}
 	if bv == "" && aid == "" {
 		return nil, errors.New("无法识别 B 站视频链接，请粘贴视频播放页链接")

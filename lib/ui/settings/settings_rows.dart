@@ -197,6 +197,7 @@ class SettingsGroupItem extends StatelessWidget {
   const SettingsGroupItem({
     super.key,
     required this.label,
+    this.height = 48,
     required this.selected,
     required this.focusNode,
     required this.autofocus,
@@ -204,6 +205,7 @@ class SettingsGroupItem extends StatelessWidget {
     required this.onFocus,
   });
   final String label;
+  final double height;
   final bool selected;
   final FocusNode focusNode;
   final bool autofocus;
@@ -231,7 +233,7 @@ class SettingsGroupItem extends StatelessWidget {
           if (focused) onFocus?.call();
         },
         child: Container(
-          height: 48,
+          height: height,
           padding: const EdgeInsets.symmetric(horizontal: 20),
           alignment: Alignment.centerLeft,
           child: Text(label),
@@ -240,7 +242,9 @@ class SettingsGroupItem extends StatelessWidget {
     );
     return Semantics(
       selected: selected,
-      child: television ? item : FocusRing(radius: 24, scale: 1, child: item),
+      child: television
+          ? item
+          : FocusRing(radius: height / 2, scale: 1, child: item),
     );
   }
 }

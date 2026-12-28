@@ -130,4 +130,41 @@ void main() {
     expect(await saved.exists(), isTrue);
     expect(await saved.readAsBytes(), zipBytes);
   });
+
+  test('address session accepts one long URL and has no upload', () async {
+    final server = await LanModuleServer.startAddress(
+      resolveAddresses: () async => ['127.0.0.1'],
+      bindAddress: InternetAddress.loopbackIPv4,
+    );
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await server.close();
+    });
+
+    final base = Uri.parse(server.urls.single);
+    final page = await _send(client, 'GET', base);
+    expect(page.status, HttpStatus.ok);
+    expect(page.body, contains('局域网发送地址'));
+    expect(page.body, isNot(contains('type="file"')));
+    final upload = await _send(client, 'POST', base.resolve('upload'));
+    expect(upload.status, HttpStatus.methodNotAllowed);
+
+    final url = 'https://example.com/vod?query=${'x' * 3000}&a=b+c%2F';
+    final submissions = await Future.wait([
+      for (var index = 0; index < 2; index++)
+        _send(
+          client,
+          'POST',
+          base.resolve('url'),
+          contentType: 'text/plain; charset=utf-8',
+          bytes: utf8.encode('  $url  '),
+        ),
+    ]);
+    expect(
+      submissions.map((result) => result.status),
+      unorderedEquals([HttpStatus.ok, HttpStatus.conflict]),
+    );
+    expect((await server.received as LanModuleUrl).url, url);
+  });
 }

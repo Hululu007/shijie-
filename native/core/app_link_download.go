@@ -40,12 +40,15 @@ const (
 	nativeLinkPageLimit     = 4 << 20
 	nativeLinkPlaylistLimit = 64 << 10
 	nativeLinkMaxCandidates = 8
+	nativeLinkMaxEmbeds     = 8
+	nativeLinkMaxEmbedDepth = 2
+	nativeLinkEmbedTimeout  = 6 * time.Second
 	nativeLinkUserAgent     = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 var (
 	nativeLinkMediaURLPattern = regexp.MustCompile(`https?://[^\s"'<>\\()]+?\.(?:m3u8|mpd|mp4|m4v|webm|mkv|mov|flv|ts|m4s|mp3|m4a|aac|flac|wav|opus|ogg)(?:\?[^\s"'<>\\()]*)?`)
-	nativeLinkFileKeyPattern  = regexp.MustCompile(`(?i)["'](?:file|src|source|video_url|videoUrl|playUrl|play_addr|hls|hlsUrl|hls_url|m3u8|manifest|playlist|streamUrl|stream_url|dash|mp4)["']\s*:\s*["'](https?://[^"']+)["']`)
+	nativeLinkFileKeyPattern  = regexp.MustCompile(`(?i)(?:^|[\s,{])["']?(?:file|src|source|video_url|videoUrl|playUrl|play_addr|hls|hlsUrl|hls_url|m3u8|manifest|playlist|streamUrl|stream_url|dash|mp4)["']?\s*:\s*["']([^"']+)["']`)
 	nativeLinkVideoJSRegex    = regexp.MustCompile(`(?s)\bvideojs\s*\(.+?\.src\s*\(\s*(\[.+?\]|\{.+?\})\s*\)\s*;`)
 	nativeLinkFlashvarsRegex  = regexp.MustCompile(`flashvars:\s*['"][^'"]*?file=(https?://[^'"&]+)`)
 	nativeLinkParamRegex      = regexp.MustCompile(`[^A-Za-z0-9](?:file|source)=(https?://[^'"&\s]+)`)
@@ -317,7 +320,7 @@ func linkLooksLikeImageURL(reference string) bool {
 
 func linkLooksLikeHTML(head []byte) bool {
 	lowered := bytes.ToLower(head)
-	for _, marker := range [][]byte{[]byte("<!doctype html"), []byte("<html"), []byte("<head"), []byte("<body"), []byte("<video"), []byte("<meta"), []byte("<script")} {
+	for _, marker := range [][]byte{[]byte("<!doctype html"), []byte("<html"), []byte("<head"), []byte("<body"), []byte("<video"), []byte("<iframe"), []byte("<embed"), []byte("<meta"), []byte("<script")} {
 		if bytes.Contains(lowered, marker) {
 			return true
 		}
@@ -442,6 +445,7 @@ func linkResolveReference(base, reference string) string {
 
 type nativeLinkPage struct {
 	title     string
+	base      string
 	ordered   []string
 	embeds    []string
 	refresh   string
@@ -491,10 +495,7 @@ func (page *nativeLinkPage) addSetupSources(text string) {
 func (page *nativeLinkPage) collectSources(value any) {
 	switch node := value.(type) {
 	case map[string]any:
-		if raw, ok := node["src"].(string); ok && linkLooksLikeReference(raw) {
-			page.add(raw, true)
-		}
-		for _, key := range []string{"sources", "playlist", "file", "sourcesList"} {
+		for _, key := range []string{"src", "sources", "playlist", "file", "sourcesList"} {
 			if nested, ok := node[key]; ok {
 				page.collectSources(nested)
 			}
@@ -503,15 +504,16 @@ func (page *nativeLinkPage) collectSources(value any) {
 		for _, item := range node {
 			page.collectSources(item)
 		}
+	case string:
+		if linkLooksLikeReference(node) {
+			page.add(node, true)
+		}
 	}
 }
 
 func linkLooksLikeReference(value string) bool {
-	value = strings.TrimSpace(value)
-	return strings.HasPrefix(value, "http://") ||
-		strings.HasPrefix(value, "https://") ||
-		strings.HasPrefix(value, "/") ||
-		strings.HasPrefix(value, "./")
+	value = strings.TrimSpace(strings.ReplaceAll(value, `\/`, "/"))
+	return strings.Contains(value, "/") || nativeLinkMediaExtensions[linkMediaExtension(value)] != ""
 }
 
 func parseLinkPage(body []byte) *nativeLinkPage {
@@ -537,6 +539,10 @@ func parseLinkPage(body []byte) *nativeLinkPage {
 			switch name {
 			case "title":
 				inTitle = true
+			case "base":
+				if page.base == "" {
+					page.base = attributes["href"]
+				}
 			case "video", "audio", "source", "amp-video", "amp-audio", "dl8-video", "dl8-live-video":
 				for _, key := range []string{
 					"src", "data-src", "data-video-src", "data-source", "data-url",
@@ -547,15 +553,9 @@ func parseLinkPage(body []byte) *nativeLinkPage {
 						break
 					}
 				}
-				if setup := attributes["data-setup"]; setup != "" {
-					page.addSetupSources(setup)
-				}
 			case "embed", "iframe":
-				for _, key := range []string{"src", "data-src"} {
-					if value := attributes[key]; value != "" {
-						page.addEmbed(value)
-						break
-					}
+				for _, key := range []string{"data-src", "data-lazy-src", "src"} {
+					page.addEmbed(attributes[key])
 				}
 			case "meta":
 				key := strings.ToLower(attributes["property"])
@@ -576,6 +576,8 @@ func parseLinkPage(body []byte) *nativeLinkPage {
 					}
 				case "twitter:player:stream":
 					page.add(content, false)
+				case "twitter:player":
+					page.addEmbed(content)
 				}
 				if strings.EqualFold(attributes["http-equiv"], "refresh") {
 					if match := nativeLinkRefreshPattern.FindStringSubmatch(content); len(match) == 2 {
@@ -585,6 +587,9 @@ func parseLinkPage(body []byte) *nativeLinkPage {
 			case "script":
 				kind := strings.ToLower(attributes["type"])
 				current = &nativeLinkScript{kind: kind}
+			}
+			if setup := attributes["data-setup"]; setup != "" {
+				page.addSetupSources(setup)
 			}
 		case xhtml.EndTagToken:
 			token := tokenizer.Token()
@@ -629,7 +634,9 @@ func (page *nativeLinkPage) collectScripts(base string) {
 			}
 		}
 		for _, match := range nativeLinkFileKeyPattern.FindAllStringSubmatch(normalized, -1) {
-			page.add(linkResolveReference(base, match[1]), false)
+			if linkLooksLikeReference(match[1]) {
+				page.add(linkResolveReference(base, match[1]), false)
+			}
 		}
 		for _, match := range nativeLinkMediaURLPattern.FindAllString(normalized, -1) {
 			page.add(linkResolveReference(base, match), false)
@@ -735,8 +742,9 @@ func linkCollectMaccms(body []byte, page *nativeLinkPage, base string) {
 func (page *nativeLinkPage) addJSONLD(payload any, base string) {
 	switch value := payload.(type) {
 	case map[string]any:
-		if raw, ok := value["contentUrl"].(string); ok && linkJSONLDIsVideo(value["@type"]) {
-			page.add(linkResolveReference(base, raw), true)
+		if linkJSONLDIsVideo(value["@type"]) {
+			page.add(linkResolveReference(base, linkText(value["contentUrl"], "")), true)
+			page.addEmbed(linkResolveReference(base, linkText(value["embedUrl"], "")))
 		}
 		for _, key := range []string{"@graph", "video", "subjectOf", "associatedMedia"} {
 			if nested, ok := value[key]; ok {
@@ -765,7 +773,10 @@ func linkJSONLDIsVideo(raw any) bool {
 }
 
 func linkJSONLDVideoType(value string) bool {
-	switch strings.ToLower(strings.TrimSpace(value)) {
+	kind := strings.ToLower(strings.TrimSpace(value))
+	kind = strings.TrimPrefix(kind, "https://schema.org/")
+	kind = strings.TrimPrefix(kind, "http://schema.org/")
+	switch kind {
 	case "videoobject", "movie", "clip", "mediaobject", "tvclip", "episode", "video":
 		return true
 	}
@@ -790,7 +801,8 @@ func resolveLinkCandidates(ctx context.Context, client *http.Client, raw string)
 	} else if len(candidates) > 0 {
 		return candidates, nil
 	}
-	probe, err := fetchLinkProbe(ctx, client, address, "", nativeLinkProbeBytes)
+	session := linkSessionClient(client)
+	probe, err := fetchLinkProbe(ctx, session, address, "", nativeLinkProbeBytes)
 	if err != nil {
 		// 详情页路径可能与站点实际路由不一致（返回 404），但苹果 CMS 接口仍可用。
 		if fallback, maccmsErr := resolveMaccmsAPI(ctx, client, address, ""); maccmsErr == nil && len(fallback) > 0 {
@@ -811,14 +823,14 @@ func resolveLinkCandidates(ctx context.Context, client *http.Client, raw string)
 		return nil, errors.New("链接是图片，不是可下载的媒体文件")
 	case "html":
 		if linkChallengePage(probe.Body) {
-			session := linkSessionClient(client)
+			session = linkSessionClient(client)
 			retry, retryErr := fetchLinkProbeUA(ctx, session, address, "", linkMobileUserAgent, nativeLinkPageLimit)
 			if retryErr != nil || linkBodyKind(retry) != "html" || linkChallengePage(retry.Body) {
 				return nil, errors.New("站点要求完成人机验证，请在浏览器完成验证后重试")
 			}
 			probe = retry
 		}
-		return resolveLinkPageCandidates(ctx, linkSessionClient(client), probe)
+		return resolveLinkPageCandidates(ctx, session, probe)
 	default:
 		if ext := linkMediaExtension(probe.FinalURL); nativeLinkMediaExtensions[ext] != "" {
 			candidate, ok := linkCandidateFromProbe(ctx, client, probe, "", "")
@@ -831,22 +843,66 @@ func resolveLinkCandidates(ctx context.Context, client *http.Client, raw string)
 }
 
 func resolveLinkPageCandidates(ctx context.Context, client *http.Client, probe *nativeLinkProbe) ([]nativeLinkCandidate, error) {
+	search := nativeLinkPageSearch{
+		client:          client,
+		visited:         make(map[string]bool),
+		remainingEmbeds: nativeLinkMaxEmbeds,
+	}
+	search.visit(probe.Address)
+	search.visit(probe.FinalURL)
+	return search.resolvePage(ctx, probe, "", 0)
+}
+
+type nativeLinkPageSearch struct {
+	client          *http.Client
+	visited         map[string]bool
+	remainingEmbeds int
+}
+
+func (search *nativeLinkPageSearch) visit(address string) bool {
+	key, _, _ := strings.Cut(address, "#")
+	if key == "" || search.visited[key] {
+		return false
+	}
+	search.visited[key] = true
+	return true
+}
+
+func (search *nativeLinkPageSearch) visitRedirect(probe *nativeLinkProbe) bool {
+	address, _, _ := strings.Cut(probe.Address, "#")
+	final, _, _ := strings.Cut(probe.FinalURL, "#")
+	return final == address || search.visit(final)
+}
+
+func (search *nativeLinkPageSearch) resolvePage(ctx context.Context, probe *nativeLinkProbe, parentTitle string, depth int) ([]nativeLinkCandidate, error) {
+	client := search.client
 	page := parseLinkPage(probe.Body)
 	if page.refresh != "" {
-		if target := linkResolveReference(probe.FinalURL, page.refresh); target != "" && target != probe.FinalURL {
+		if target := linkResolveReference(probe.FinalURL, page.refresh); search.visit(target) {
 			refreshed, err := fetchLinkProbe(ctx, client, target, probe.FinalURL, nativeLinkPageLimit)
-			if err == nil && linkBodyKind(refreshed) == "html" {
+			if err == nil && search.visitRedirect(refreshed) && linkBodyKind(refreshed) == "html" {
 				probe = refreshed
 				page = parseLinkPage(probe.Body)
 			}
 		}
 	}
-	page.collectScripts(probe.FinalURL)
-	linkCollectMaccms(probe.Body, page, probe.FinalURL)
+	if linkChallengePage(probe.Body) {
+		return nil, errors.New("站点要求完成人机验证，请在浏览器完成验证后重试")
+	}
+	title := page.title
+	if title == "" {
+		title = parentTitle
+	}
+	base := linkResolveReference(probe.FinalURL, page.base)
+	if base == "" {
+		base = probe.FinalURL
+	}
+	page.collectScripts(base)
+	linkCollectMaccms(probe.Body, page, base)
 	resolved := make([]string, 0, len(page.ordered))
 	seen := map[string]bool{}
 	for _, reference := range page.ordered {
-		reference = linkResolveReference(probe.FinalURL, reference)
+		reference = linkResolveReference(base, reference)
 		if reference == "" || seen[reference] {
 			continue
 		}
@@ -854,17 +910,14 @@ func resolveLinkPageCandidates(ctx context.Context, client *http.Client, probe *
 		resolved = append(resolved, reference)
 	}
 	for _, match := range nativeLinkMediaURLPattern.FindAllString(strings.ReplaceAll(string(probe.Body), `\/`, "/"), -1) {
-		if reference := linkResolveReference(probe.FinalURL, match); reference != "" && !seen[reference] {
+		if reference := linkResolveReference(base, match); reference != "" && !seen[reference] {
 			seen[reference] = true
 			resolved = append(resolved, reference)
 		}
 	}
 	candidates := make([]nativeLinkCandidate, 0, len(resolved))
 	for _, reference := range resolved {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if len(candidates) >= nativeLinkMaxCandidates {
+		if ctx.Err() != nil || len(candidates) >= nativeLinkMaxCandidates {
 			break
 		}
 		ext := linkMediaExtension(reference)
@@ -875,45 +928,94 @@ func resolveLinkPageCandidates(ctx context.Context, client *http.Client, probe *
 		if err != nil {
 			continue
 		}
-		candidate, ok := linkCandidateFromProbe(ctx, client, media, probe.FinalURL, page.title)
+		candidate, ok := linkCandidateFromProbe(ctx, client, media, probe.FinalURL, title)
 		if !ok {
 			continue
 		}
 		candidates = append(candidates, candidate)
 	}
-	if len(page.embeds) > 0 {
+	if depth < nativeLinkMaxEmbedDepth && len(page.embeds) > 0 {
 		embedCandidates := make([]nativeLinkCandidate, 0, 2)
 		for _, embed := range page.embeds {
-			target := linkResolveReference(probe.FinalURL, embed)
-			if target == "" {
+			if search.remainingEmbeds == 0 || ctx.Err() != nil || len(embedCandidates) >= 2 {
+				break
+			}
+			target := linkResolveReference(base, embed)
+			if !search.visit(target) {
 				continue
 			}
-			if found, handled, err := resolveLinkSite(ctx, client, target); handled && err == nil && len(found) > 0 {
-				embedCandidates = append(embedCandidates, found...)
-			} else if found, _, err := resolveLinkPlatform(ctx, client, target); err == nil && len(found) > 0 {
-				embedCandidates = append(embedCandidates, found...)
+			search.remainingEmbeds--
+			found := search.resolveEmbed(ctx, target, probe.FinalURL, title, depth+1, len(candidates) == 0)
+			embedCandidates = append(embedCandidates, found...)
+		}
+		candidates = append(embedCandidates, candidates...)
+	}
+	if len(candidates) > 0 {
+		clear(seen)
+		unique := candidates[:0]
+		for _, candidate := range candidates {
+			if seen[candidate.URL] {
+				continue
 			}
-			if len(embedCandidates) >= 2 {
+			seen[candidate.URL] = true
+			unique = append(unique, candidate)
+			if len(unique) >= nativeLinkMaxCandidates {
 				break
 			}
 		}
-		if len(embedCandidates) > 0 {
-			candidates = append(embedCandidates, candidates...)
-		}
+		return unique, nil
 	}
-	if len(candidates) > nativeLinkMaxCandidates {
-		candidates = candidates[:nativeLinkMaxCandidates]
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if len(candidates) == 0 {
-		if linkChallengePage(probe.Body) {
-			return nil, errors.New("站点要求完成人机验证，请在浏览器完成验证后重试")
-		}
-		if fallback, err := resolveMaccmsAPI(ctx, client, probe.FinalURL, page.title); err == nil && len(fallback) > 0 {
+	if depth == 0 {
+		if fallback, err := resolveMaccmsAPI(ctx, client, probe.FinalURL, title); err == nil && len(fallback) > 0 {
 			return fallback, nil
 		}
-		return nil, errors.New("页面里没有找到可下载的视频地址")
 	}
-	return candidates, nil
+	return nil, errors.New("页面里没有找到可下载的视频地址")
+}
+
+func (search *nativeLinkPageSearch) resolveEmbed(ctx context.Context, address, referer, title string, depth int, allowGeneric bool) []nativeLinkCandidate {
+	client := search.client
+	if candidates, handled, err := resolveLinkSite(ctx, client, address); handled {
+		if err == nil {
+			return candidates
+		}
+		return nil
+	}
+	if candidates, handled, err := resolveLinkPlatform(ctx, client, address); handled {
+		if err == nil {
+			return candidates
+		}
+		return nil
+	}
+	if !allowGeneric {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, nativeLinkEmbedTimeout)
+	defer cancel()
+	embedded, err := fetchLinkProbe(ctx, client, address, referer, nativeLinkProbeBytes)
+	if err != nil || !search.visitRedirect(embedded) {
+		return nil
+	}
+	kind := linkBodyKind(embedded)
+	if kind == "html" {
+		if linkChallengePage(embedded.Body) {
+			return nil
+		}
+		found, _ := search.resolvePage(ctx, embedded, title, depth)
+		return found
+	}
+	if kind != "hls" && !strings.HasPrefix(embedded.ContentType, "video/") &&
+		!strings.HasPrefix(embedded.ContentType, "audio/") && nativeLinkContentTypeExtensions[embedded.ContentType] == "" &&
+		nativeLinkMediaExtensions[linkMediaExtension(embedded.FinalURL)] == "" {
+		return nil
+	}
+	if candidate, ok := linkCandidateFromProbe(ctx, client, embedded, referer, title); ok {
+		return []nativeLinkCandidate{candidate}
+	}
+	return nil
 }
 
 func linkCandidateFromProbe(ctx context.Context, client *http.Client, probe *nativeLinkProbe, page, title string) (nativeLinkCandidate, bool) {

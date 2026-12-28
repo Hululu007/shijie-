@@ -52,6 +52,40 @@ void main() {
     },
   );
 
+  test('detail can add and refresh headers for the existing poster', () async {
+    const poster = 'https://images.example.invalid/catalog.jpg';
+    const detailPoster = '$poster@Referer=https://site.example.invalid/catalog';
+    final listed = Drama(
+      id: first.id,
+      source: first.source,
+      title: first.title,
+      cover: poster,
+    );
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(
+        Drama(
+          id: first.id,
+          source: first.source,
+          title: first.title,
+          cover: detailPoster,
+        ),
+      );
+    final store = await openStore();
+    final details = _open(repository, store, listed);
+    await details.load();
+
+    expect(details.drama.cover, detailPoster);
+    expect(repository.catalogUpdates.current(listed).cover, detailPoster);
+    final renewed = Drama(
+      id: first.id,
+      source: first.source,
+      title: first.title,
+      cover: '$poster?sig=new@User-Agent=CoverAgent',
+    );
+    expect(details.drama.merge(renewed).cover, renewed.cover);
+    expect(details.drama.merge(listed).cover, detailPoster);
+  });
+
   test('loads episodes and opens the group of the resume episode', () async {
     final repository = FakeRepository()
       ..details[first.id] = dramaDetail(

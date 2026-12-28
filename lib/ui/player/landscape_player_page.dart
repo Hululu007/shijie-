@@ -78,6 +78,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   };
   Player? _bound;
   Timer? _hideTimer;
+  bool _refreshQueued = false;
   Timer? _tapTimer;
   Timer? _streakTimer;
   Timer? _seekTimer;
@@ -220,7 +221,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted || _refreshQueued) return;
+    _refreshQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshQueued = false;
+      if (mounted) setState(() {});
+    });
   }
 
   void _endSeek() {

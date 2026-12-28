@@ -1,0 +1,24 @@
+{
+  "id": "mhduanju",
+  "name": "麻花AI短剧",
+  "version": "1.0.0",
+  "description": "麻花AI短剧 mhduanju · 11 个题材分类 · 搜索 · 竖屏短剧直连 HLS · 国内直连",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "麻花AI短剧",
+  "baseUrl": "https://www.mhduanju.com",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "www.mhduanju.com",
+    "mhduanju.com",
+    "*.mhduanju.com",
+    "*.rstu6.com",
+    "*.snzypic.vip",
+    "*.hongniuzyimage.com",
+    "*.imgzy360.com"
+  ]
+}

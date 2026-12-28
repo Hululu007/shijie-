@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -81,6 +83,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Player? _bound;
   Timer? _hintTimer;
+  bool _refreshQueued = false;
   String _hint = '';
   bool _scrolling = false;
   bool _edgeHinted = false;
@@ -102,7 +105,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   bool _episodesSingleColumn = false;
   late bool _lastPaused = _session.paused;
   late int _lastIndex = _session.index;
-  bool _immersive = false;
+  bool? _systemBarsHidden;
   EdgeInsets _bars = EdgeInsets.zero;
   final _pointers = <int, Offset>{};
   double? _pinchFrom;
@@ -132,13 +135,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _seekTimer?.cancel();
     _previewTimer?.cancel();
     _idleTimer?.cancel();
-    if (_immersive) {
-      unawaited(
-        SystemChrome.setEnabledSystemUIMode(
-          SystemUiMode.edgeToEdge,
-        ).catchError((Object _) {}),
-      );
-    }
+    _setSystemBarsHidden(null);
     _pages.dispose();
     super.dispose();
   }
@@ -212,18 +209,19 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _say(tr('已解锁'));
   }
 
-  void _syncSystemBars() {
-    final immersive =
-        !desktopPlatform &&
-        _session.store.playbackPreferences.hideSystemBars &&
-        !_chromeShown;
-    if (immersive == _immersive) return;
-    _immersive = immersive;
-    unawaited(
-      SystemChrome.setEnabledSystemUIMode(
-        immersive ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
-      ).catchError((Object _) {}),
-    );
+  void _setSystemBarsHidden(bool? hidden) {
+    final previous = _systemBarsHidden;
+    if (previous == hidden) return;
+    _systemBarsHidden = hidden;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      unawaited(AppDevice.setPortraitSystemBarsHidden(hidden));
+    } else if ((previous == true) != (hidden == true)) {
+      unawaited(
+        SystemChrome.setEnabledSystemUIMode(
+          hidden == true ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
+      );
+    }
   }
 
   Widget _chrome(Widget child) {
@@ -251,7 +249,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         _wake();
       }
     }
-    if (mounted) setState(() {});
+    if (!mounted || _refreshQueued) return;
+    _refreshQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshQueued = false;
+      if (mounted) setState(() {});
+    });
   }
 
   void _endSeek() {
@@ -537,6 +540,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   @override
   Widget build(BuildContext context) {
+    _setSystemBarsHidden(
+      !desktopPlatform && _session.store.playbackPreferences.hideSystemBars
+          ? !_chromeShown
+          : null,
+    );
     final dark = playerTheme(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppTheme.systemBars(Brightness.dark),
@@ -750,7 +758,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final onOrientation = exploration?.onOrientation ?? widget.onFullscreen;
     final onFollow = exploration?.onFollow;
     final orientationSpace = onOrientation == null ? 0.0 : 52.0;
-    _syncSystemBars();
     return Stack(
       fit: StackFit.expand,
       children: [

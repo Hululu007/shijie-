@@ -173,7 +173,8 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, routeKey
 	transport.mu.Lock()
 	generation := transport.generation
 	transport.mu.Unlock()
-	attempted := false
+	initialErr := lastErr
+	attempts := 0
 	hadLookupSuccess := false
 	var lastLookupErr error
 	for _, subnet := range subnets {
@@ -195,15 +196,16 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, routeKey
 			addresses = append(addresses, address)
 		}
 		for len(addresses) > 0 {
-			attempted = true
 			address := addresses[0]
 			var response *http.Response
 			var err error
 			if len(addresses) > 1 && request.Method == http.MethodGet &&
 				request.Context().Value(nativeCoverNetworkKey{}) == true {
+				attempts += 2
 				response, address, err = transport.raceCover(request, routeKey, addresses[:2])
 				addresses = addresses[2:]
 			} else {
+				attempts++
 				response, err = transport.roundTripAddress(request, routeKey, address)
 				addresses = addresses[1:]
 			}
@@ -222,13 +224,39 @@ func (transport *cdnTransport) roundTripResolved(request *http.Request, routeKey
 			lastErr = err
 		}
 	}
-	if !attempted {
+	if err := request.Context().Err(); err != nil {
+		return nil, err
+	}
+	if attempts == 0 {
 		if !hadLookupSuccess && lastLookupErr != nil {
 			return nil, fmt.Errorf("资源 %s 连接失败（备用 DNS 查询失败：%v）: %w", request.URL.Hostname(), PublicError(lastLookupErr), PublicError(lastErr))
 		}
 		return nil, fmt.Errorf("资源 %s 连接失败（备用 DNS 没有查到可再尝试的地址）: %w", request.URL.Hostname(), PublicError(lastErr))
 	}
-	return nil, fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址）: %w", request.URL.Hostname(), PublicError(lastErr))
+	if !canRetryWithoutBody(request) || !canFallbackToDoH(request) {
+		return nil, fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址）: %w", request.URL.Hostname(), PublicError(lastErr))
+	}
+	response, err := transport.base.RoundTrip(request)
+	if ctxErr := request.Context().Err(); err != nil && ctxErr != nil {
+		return nil, ctxErr
+	}
+	if transport.record != nil {
+		source, _ := request.Context().Value(proxySourceKey{}).(string)
+		level, result := "info", "已收到响应"
+		if err != nil {
+			level, result = "warning", "连接失败"
+		}
+		event := diagnosticEvent{Event: "network.hostname_retry", Level: level, Source: source,
+			Message: fmt.Sprintf("原始域名重试%s initial=%s attempts=%d fallback=%s retry=%s", result, nativeStreamError(initialErr), attempts, nativeStreamError(lastErr), nativeStreamError(err))}
+		if response != nil {
+			event.HTTPStatus = response.StatusCode
+		}
+		transport.record(event)
+	}
+	if err == nil {
+		return response, nil
+	}
+	return nil, fmt.Errorf("资源 %s 连接失败（已尝试备用 DNS 地址，原始域名重试失败）: %w", request.URL.Hostname(), PublicError(err))
 }
 
 type networkResponseBody struct {

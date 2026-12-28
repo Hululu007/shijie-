@@ -295,9 +295,9 @@ func TestCDNTransportFallbackHandlesTLSHandshakeFailures(t *testing.T) {
 	}()
 
 	cases := []struct {
-		name        string
-		hijackAddr  string
-		tlsTimeout  time.Duration
+		name       string
+		hijackAddr string
+		tlsTimeout time.Duration
 	}{
 		{name: "wrong_certificate", hijackAddr: wrongCertServer.Listener.Addr().String()},
 		{name: "non_tls_record_header", hijackAddr: plainHTTPServer.Listener.Addr().String()},
@@ -677,6 +677,97 @@ func TestCDNTransportResolvedAttemptsBudgetIgnoresPreTriedIPs(t *testing.T) {
 	}
 }
 
+func TestCDNTransportRetriesOriginalHostAfterFailedAddresses(t *testing.T) {
+	const host = "media.example.test"
+	const fallbackIP = "192.0.2.4"
+	server, pool := newTLSServerForHost(t, host, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS.ServerName != host || r.Host != host || r.Header.Get("Range") != "bytes=10-" {
+			t.Error("lost SNI, host or range on retry")
+		}
+		w.WriteHeader(http.StatusPartialContent)
+	}))
+
+	for _, tc := range []struct {
+		name, method                   string
+		cover, body, cancel, failRetry bool
+		wantHostDials                  int32
+	}{
+		{name: "GET recovers", method: http.MethodGet, wantHostDials: 2},
+		{name: "CDN HEAD recovers", method: http.MethodHead, cover: true, wantHostDials: 2},
+		{name: "retry fails once", method: http.MethodGet, failRetry: true, wantHostDials: 2},
+		{name: "cancelled", method: http.MethodGet, cancel: true, wantHostDials: 1},
+		{name: "POST", method: http.MethodPost, body: true, wantHostDials: 1},
+		{name: "GET with body", method: http.MethodGet, body: true, cover: true, wantHostDials: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx = context.WithValue(ctx, nativeCoverNetworkKey{}, tc.cover)
+			ctx = withProxySource(ctx, "example")
+			base := newCoreTransport(nil, false)
+			t.Cleanup(base.CloseIdleConnections)
+			base.TLSClientConfig.RootCAs = pool
+			var hostDials, fallbackDials atomic.Int32
+			base.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+				switch address {
+				case host + ":443":
+					if hostDials.Add(1) == 2 && !tc.failRetry {
+						return (&net.Dialer{}).DialContext(ctx, network, server.Listener.Addr().String())
+					}
+					return nil, &net.DNSError{Err: "not found", Name: host, IsNotFound: true}
+				case fallbackIP + ":443":
+					fallbackDials.Add(1)
+					if tc.cancel {
+						cancel()
+					}
+					return nil, errors.New("unreachable")
+				default:
+					t.Errorf("unexpected dial target: %s", address)
+					return nil, errors.New("unexpected dial target")
+				}
+			}
+			resolver := newDNSResolver(base)
+			for _, subnet := range []string{"", dnsAlternateSubnet} {
+				seedResolverCache(resolver, host, subnet, fallbackIP)
+			}
+			cdn := newCDNTransport(base, resolver)
+			var events []diagnosticEvent
+			cdn.record = func(event diagnosticEvent) { events = append(events, event) }
+			var body io.Reader
+			if tc.body {
+				body = strings.NewReader("data")
+			}
+			req, err := http.NewRequestWithContext(ctx, tc.method, "https://"+host+"/item?token=hidden", body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Range", "bytes=10-")
+			resp, err := cdn.RoundTrip(req)
+			if resp != nil {
+				defer resp.Body.Close()
+			}
+			if hostDials.Load() != tc.wantHostDials || fallbackDials.Load() != 1 {
+				t.Fatalf("host dials = %d, fallback dials = %d, error = %v", hostDials.Load(), fallbackDials.Load(), err)
+			}
+			if tc.wantHostDials == 2 {
+				if len(events) != 1 || events[0].Source != "example" || events[0].Event != "network.hostname_retry" ||
+					events[0].Host != "" || strings.Contains(events[0].Message, "hidden") {
+					t.Fatalf("unexpected retry diagnostics: %+v", events)
+				}
+			} else if len(events) != 0 {
+				t.Fatalf("retry logged without a retry: %+v", events)
+			}
+			if tc.wantHostDials == 2 && !tc.failRetry {
+				if err != nil || resp == nil || resp.StatusCode != http.StatusPartialContent {
+					t.Fatalf("retry failed: response = %v, error = %v", resp, err)
+				}
+			} else if err == nil || tc.cancel && !errors.Is(err, context.Canceled) {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
 func TestCDNTransportResolvedIncludesDoHFailureReason(t *testing.T) {
 	const targetHost = "log.snssdk.com"
 	base := newCoreTransport(nil, false)
@@ -702,4 +793,3 @@ func TestCDNTransportResolvedIncludesDoHFailureReason(t *testing.T) {
 		t.Fatalf("error = %q, want DoH failure cause and initial error", msg)
 	}
 }
-

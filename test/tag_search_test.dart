@@ -92,15 +92,28 @@ void main() {
           _show('one', tags: ['玄幻']),
         ], hasMore: true);
       final catalog = SourceCatalog(repository, _pagedSource);
-      final first = await catalog.searchTag('玄幻');
-      final second = await catalog.searchTag('玄幻', page: 2);
+      final seed = _show('seed', tags: ['玄幻', '逆袭']);
+      final feed = DramaFeed(
+        load: (page, _) => catalog.searchTag('玄幻', seed: seed, page: page),
+      );
+      addTearDown(feed.dispose);
+      await feed.reload();
+      expect(feed.items.map((item) => item.id), [seed.id, 'hongguo:one']);
+      expect(feed.hasMore, isTrue);
+
+      repository.result = CatalogPage([_show('seed'), _show('two')]);
+      await feed.loadMore();
+      expect(feed.items.map((item) => item.id), [
+        seed.id,
+        'hongguo:one',
+        'hongguo:two',
+      ]);
+      expect(feed.items.first.tags, seed.tags);
       expect(repository.catalogRequests, [
         'hongguo|tag:cate_1||1',
         'hongguo|tag:cate_1||2',
       ]);
       expect(repository.categoryCalls, 1);
-      expect(first.hasMore, isTrue);
-      expect(second.page, 2);
       expect(catalog.tagSearchLimited, isFalse);
     },
   );
@@ -146,11 +159,11 @@ void main() {
     'search failure retains matching seed and supplies a retry warning',
     () async {
       final repository = _TagRepository()..failure = 'offline';
-      final catalog = SourceCatalog(repository, _pagedSource)
-        ..remember([
-          _show('seed', tags: ['玄幻']),
-        ]);
-      final result = await catalog.searchTag('玄幻');
+      final catalog = SourceCatalog(repository, _pagedSource);
+      final result = await catalog.searchTag(
+        '玄幻',
+        seed: _show('seed', tags: ['玄幻']),
+      );
       expect(result.items.single.id, 'hongguo:seed');
       expect(result.warning, isNotEmpty);
     },
@@ -170,6 +183,33 @@ void main() {
   test('empty tag values allow category matching', () {
     final drama = _show('a', tags: ['', '  ', '---'], category: '玄幻');
     expect(matchesDramaTag(drama, '玄幻'), isTrue);
+  });
+
+  test('tag matching preserves punctuation in both tags and topics', () async {
+    expect(matchesDramaTag(_show('a', tags: ['12']), '1-2'), isFalse);
+    expect(matchesDramaTag(_show('b', category: '１ －２'), '1-2'), isTrue);
+    expect(matchesDramaTag(_show('c', tags: ['Ａ／Ｂ']), 'a/b'), isTrue);
+    final repository = _TagRepository()
+      ..categoryList = const [
+        CatalogCategory('tag:plain', '12'),
+        CatalogCategory('tag:hyphen', '１－２'),
+      ];
+    final catalog = SourceCatalog(repository, _pagedSource);
+    await catalog.searchTag('1-2');
+    expect(repository.catalogRequests.single, 'hongguo|tag:hyphen||1');
+  });
+
+  test('detail labels survive abbreviated cache and search results', () async {
+    final seed = _show('one', tags: ['玄幻', '逆袭']);
+    final abbreviated = _show('one', tags: ['玄幻']);
+    final repository = _TagRepository()
+      ..cachedPages['hongguo|'] = CatalogPage([abbreviated])
+      ..result = CatalogPage([abbreviated], hasMore: true);
+    final catalog = SourceCatalog(repository, _pagedSource);
+    for (final page in [1, 2]) {
+      final result = await catalog.searchTag('逆袭', page: page, seed: seed);
+      expect(result.items.single.tags, seed.tags);
+    }
   });
 
   test('a channel with the same name is not a tag', () async {

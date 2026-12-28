@@ -1,0 +1,26 @@
+{
+  "id": "rouav",
+  "name": "rouAV肉视频",
+  "version": "1.0.0",
+  "description": "rouAV 肉视频 · 国产/日本/探花/自拍流出/OnlyFans · 解密取流 · 国内直连",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "rouAV肉视频",
+  "baseUrl": "https://rou123.ws",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "rou123.ws",
+    "*.rou123.ws",
+    "rou07.com",
+    "*.rou07.com",
+    "*.vcoronado.sbs",
+    "*.vcsolaris.mom",
+    "spic3-101.vcwinford.cc",
+    "rouplay.datalicdn.top",
+    "*.datalicdn.top"
+  ]
+}

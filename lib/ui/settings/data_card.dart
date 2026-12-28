@@ -12,9 +12,15 @@ import 'settings_rows.dart';
 import 'storage_view.dart';
 
 class DataCard extends StatefulWidget {
-  const DataCard({super.key, required this.store, required this.onCleared});
+  const DataCard({
+    super.key,
+    required this.store,
+    required this.onCleared,
+    this.targetKeys = const {},
+  });
   final LocalStore store;
   final VoidCallback onCleared;
+  final Map<String, GlobalKey> targetKeys;
 
   @override
   State<DataCard> createState() => _DataCardState();
@@ -162,6 +168,7 @@ class _DataCardState extends State<DataCard> {
     return SettingsCard(
       children: [
         SettingsTile(
+          key: widget.targetKeys['storage.cache'],
           title: tr('清理缓存'),
           subtitle: [
             if (bytes != null) tr('已用 {0}', [storageSize(bytes)]),
@@ -171,6 +178,7 @@ class _DataCardState extends State<DataCard> {
           onTap: _clearCache,
         ),
         SettingsTile(
+          key: widget.targetKeys['storage.deleteAll'],
           title: tr('删除全部数据'),
           subtitle: admin ? tr('删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用') : tr('需要管理员'),
           enabled: admin,

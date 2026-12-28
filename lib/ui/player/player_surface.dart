@@ -78,6 +78,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Timer? _closeTimer;
   Timer? _tapTimer;
   Timer? _streakTimer;
+  bool _refreshQueued = false;
   int? _primaryPointer;
   Offset? _primaryDown;
   int? _secondaryPointer;
@@ -162,7 +163,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted || _refreshQueued) return;
+    _refreshQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshQueued = false;
+      if (mounted) setState(() {});
+    });
   }
 
   bool get _controlsVisible =>
@@ -483,9 +489,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 onPointerDown: _pointerDown,
                 child: SwipeControls(
                   session: _session,
-                  enabled: widget.fullscreen && !locked,
+                  enabled:
+                      !locked &&
+                      (widget.fullscreen ||
+                          MediaQuery.orientationOf(context) ==
+                              Orientation.landscape),
                   levels: _session.store.playbackPreferences.swipeLevels,
-                  episodes: _session.store.playbackPreferences.swipeEpisodes,
+                  episodes:
+                      widget.fullscreen &&
+                      _session.store.playbackPreferences.swipeEpisodes,
                   child: LayoutBuilder(
                     builder: (context, constraints) => GestureDetector(
                       behavior: HitTestBehavior.opaque,

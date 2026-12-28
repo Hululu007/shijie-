@@ -51,8 +51,9 @@ const swipeSeekSpans = [
 ];
 const defaultSwipeSeekSpan = 600000;
 
-String swipeSeekSpanLabel(int ms) =>
-    ms % 60000 == 0 ? '${ms ~/ 60000} 分钟/屏' : '${ms ~/ 1000} 秒/屏';
+String swipeSeekSpanLabel(int ms) => ms % 60000 == 0
+    ? tr('{0} 分钟/屏', [ms ~/ 60000])
+    : tr('{0} 秒/屏', [ms ~/ 1000]);
 const defaultDanmakuColor = 0;
 const danmakuColors = [
   defaultDanmakuColor,

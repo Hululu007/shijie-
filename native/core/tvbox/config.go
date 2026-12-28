@@ -2,12 +2,15 @@ package tvbox
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"runtime"
 	"strings"
 )
@@ -44,16 +47,19 @@ func (f *FlexInt) UnmarshalJSON(data []byte) error {
 }
 
 type Site struct {
-	Key         string   `json:"key"`
-	Name        string   `json:"name"`
-	Type        FlexInt  `json:"type"`
-	API         string   `json:"api"`
-	Searchable  FlexInt  `json:"searchable"`
-	QuickSearch FlexInt  `json:"quickSearch"`
-	Filterable  FlexInt  `json:"filterable"`
-	Ext         any      `json:"ext,omitempty"`
-	Kind        SiteKind `json:"kind"`
-	Supported   bool     `json:"supported"`
+	Key                string   `json:"key"`
+	Name               string   `json:"name"`
+	Type               FlexInt  `json:"type"`
+	API                string   `json:"api"`
+	Searchable         FlexInt  `json:"searchable"`
+	QuickSearch        FlexInt  `json:"quickSearch"`
+	Filterable         FlexInt  `json:"filterable"`
+	Ext                any      `json:"ext,omitempty"`
+	DetailURL          string   `json:"detailUrl,omitempty"`
+	ExcludedCategories []string `json:"excludeCategories,omitempty"`
+	Adult              bool     `json:"adult,omitempty"`
+	Kind               SiteKind `json:"kind"`
+	Supported          bool     `json:"supported"`
 }
 
 type ParseItem struct {
@@ -162,15 +168,120 @@ func ParseConfig(raw []byte) (*Config, error) {
 		}
 	}
 	cleaned := stripJSONComments(text)
-	var cfg Config
-	if err := json.Unmarshal([]byte(cleaned), &cfg); err != nil {
+	var document struct {
+		Config
+		APISite      json.RawMessage `json:"api_site"`
+		APISiteCamel json.RawMessage `json:"apiSite"`
+		APISites     json.RawMessage `json:"api_sites"`
+	}
+	if err := json.Unmarshal([]byte(cleaned), &document); err != nil {
 		return nil, fmt.Errorf("订阅 JSON 解析失败: %w", err)
 	}
+	cfg := document.Config
+	cfg.Sites = appendAPISites(cfg.Sites, document.APISite, document.APISiteCamel, document.APISites)
 	for i := range cfg.Sites {
 		s := &cfg.Sites[i]
 		s.Kind, s.Supported = classifySite(*s)
 	}
 	return &cfg, nil
+}
+
+func appendAPISites(sites []Site, lists ...json.RawMessage) []Site {
+	seen := make(map[string]bool, len(sites))
+	for _, site := range sites {
+		seen[apiSiteIdentity(site.API)] = true
+	}
+	for _, list := range lists {
+		var entries []json.RawMessage
+		if json.Unmarshal(list, &entries) != nil {
+			continue
+		}
+		for _, raw := range entries {
+			var entry struct {
+				Name    string          `json:"name"`
+				Title   string          `json:"title"`
+				API     string          `json:"api"`
+				URL     string          `json:"url"`
+				Detail  string          `json:"detail"`
+				Exclude json.RawMessage `json:"paichu"`
+			}
+			if json.Unmarshal(raw, &entry) != nil {
+				continue
+			}
+			api := strings.TrimSpace(entry.API)
+			if api == "" {
+				api = strings.TrimSpace(entry.URL)
+			}
+			identity := apiSiteIdentity(api)
+			if identity == "" || seen[identity] {
+				continue
+			}
+			seen[identity] = true
+			name := strings.TrimSpace(entry.Name)
+			if name == "" {
+				name = strings.TrimSpace(entry.Title)
+			}
+			if name == "" {
+				name = api
+			}
+			detail := strings.TrimSpace(entry.Detail)
+			if apiSiteIdentity(detail) == "" {
+				detail = ""
+			}
+			sum := sha256.Sum256([]byte(identity))
+			upperName := strings.ToUpper(name)
+			sites = append(sites, Site{
+				Key: "api_site_" + hex.EncodeToString(sum[:8]), Name: name,
+				Type: 1, API: api, Searchable: 1, QuickSearch: 1, Filterable: 1,
+				DetailURL: detail, ExcludedCategories: apiSiteCategoryIDs(entry.Exclude),
+				Adult: strings.HasPrefix(upperName, "AV-") ||
+					strings.HasPrefix(upperName, "AV|") || strings.HasPrefix(upperName, "AV｜"),
+			})
+		}
+	}
+	return sites
+}
+
+func apiSiteIdentity(address string) string {
+	u, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return ""
+	}
+	u.Host = strings.ToLower(u.Host)
+	u.RawPath = strings.TrimRight(u.EscapedPath(), "/")
+	u.Path, _ = url.PathUnescape(u.RawPath)
+	u.Fragment, u.RawFragment = "", ""
+	return u.String()
+}
+
+func apiSiteCategoryIDs(raw json.RawMessage) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	var entries []json.RawMessage
+	if json.Unmarshal(raw, &entries) != nil {
+		entries = []json.RawMessage{raw}
+	}
+	var ids []string
+	seen := map[string]bool{}
+	for _, entry := range entries {
+		var value string
+		if json.Unmarshal(entry, &value) != nil {
+			var number json.Number
+			if json.Unmarshal(entry, &number) != nil {
+				continue
+			}
+			value = number.String()
+		}
+		for _, part := range strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '，' }) {
+			id := strings.TrimSpace(part)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }
 
 func classifySite(s Site) (SiteKind, bool) {

@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/ffmpeg_kit_config.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/ffprobe_kit.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/media_information_session.dart';
 import 'package:ffmpeg_kit_flutter_new_min_gpl/return_code.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/session.dart';
+import 'package:ffmpeg_kit_flutter_new_min_gpl/session_state.dart';
 
 import 'app_language.dart';
 import 'core_bridge.dart';
@@ -40,27 +44,52 @@ abstract class MediaExecutor {
 }
 
 class FFmpegExecutor implements MediaExecutor {
-  int? _session;
+  Session? _session;
   bool _cancelled = false;
 
   @override
   Future<MediaProbe> probe(String file) async {
-    final session = await FFprobeKit.getMediaInformationFromCommandArguments([
-      '-v',
-      'error',
-      '-hide_banner',
-      '-print_format',
-      'json',
-      '-show_format',
-      '-show_streams',
-      '-protocol_whitelist',
-      'file,crypto,data',
-      '-i',
-      file,
-    ]);
-    final data = session.getMediaInformation()?.getAllProperties();
-    if (data == null) throw AppFailure(tr('无法读取本地视频信息，请检查文件完整性。'));
-    return MediaProbe(Map<String, dynamic>.from(data));
+    _cancelled = false;
+    final done = Completer<void>();
+    final session = await FFprobeKit.getMediaInformationFromCommandArgumentsAsync(
+      [
+        '-v',
+        'error',
+        '-hide_banner',
+        '-print_format',
+        'json',
+        '-show_format',
+        '-show_streams',
+        '-protocol_whitelist',
+        'file,crypto,data',
+        '-i',
+        file,
+      ],
+      (result) {
+        if (!done.isCompleted) done.complete();
+      },
+    );
+    _session = session;
+    try {
+      await _waitForTerminal(
+        session,
+        done.future,
+        timeout: const Duration(seconds: 45),
+      );
+      final completed = await _sessionFromHistory(session);
+      final data = completed is MediaInformationSession
+          ? completed.getMediaInformation()?.getAllProperties()
+          : null;
+      if (data == null) {
+        throw AppFailure(tr('无法读取本地视频信息，请检查文件完整性。'));
+      }
+      return MediaProbe(Map<String, dynamic>.from(data));
+    } on TimeoutException {
+      await _cancelAndWait(session);
+      throw AppFailure(tr('无法读取本地视频信息，请检查文件完整性。'));
+    } finally {
+      if (identical(_session, session)) _session = null;
+    }
   }
 
   @override
@@ -70,7 +99,7 @@ class FFmpegExecutor implements MediaExecutor {
     void Function(double)? progress,
   }) async {
     _cancelled = false;
-    final finished = Completer<AppFailure?>();
+    final done = Completer<void>();
     final session = await FFmpegKit.executeWithArgumentsAsync(
       [
         '-hide_banner',
@@ -82,24 +111,8 @@ class FFmpegExecutor implements MediaExecutor {
         'file,crypto,data',
         ...arguments,
       ],
-      (result) async {
-        try {
-          final code = await result.getReturnCode();
-          if (finished.isCompleted) return;
-          finished.complete(
-            ReturnCode.isSuccess(code)
-                ? null
-                : AppFailure(
-                    _cancelled || ReturnCode.isCancel(code)
-                        ? tr('已取消本地媒体处理')
-                        : tr('本地媒体处理失败（{0}），原分集已保留。', [code?.getValue() ?? -1]),
-                  ),
-          );
-        } catch (_) {
-          if (!finished.isCompleted) {
-            finished.complete(AppFailure(tr('无法读取媒体处理结果，原分集已保留。')));
-          }
-        }
+      (result) {
+        if (!done.isCompleted) done.complete();
       },
       null,
       (statistics) {
@@ -108,20 +121,94 @@ class FFmpegExecutor implements MediaExecutor {
         }
       },
     );
-    _session = session.getSessionId();
+    _session = session;
     try {
-      if (_cancelled) await FFmpegKit.cancel(_session);
-      final failure = await finished.future;
+      if (_cancelled) await _cancelAndWait(session);
+      await _waitForTerminal(
+        session,
+        done.future,
+        timeout: _runTimeout(duration),
+      );
+      final failure = await _failureOf(session);
       if (failure != null) throw failure;
+    } on TimeoutException {
+      await _cancelAndWait(session);
+      throw AppFailure(tr('本地媒体处理超时，原分集已保留，可重试。'));
     } finally {
-      _session = null;
+      if (_cancelled) await _cancelAndWait(session);
+      if (identical(_session, session)) _session = null;
     }
   }
 
   @override
   Future<void> cancel() async {
     _cancelled = true;
-    if (_session != null) await FFmpegKit.cancel(_session);
+    final session = _session;
+    if (session != null) await _cancelAndWait(session);
+  }
+
+  Duration _runTimeout(double duration) {
+    final seconds = duration.isFinite && duration > 0
+        ? (duration * 3 + 300).clamp(900, 21600).round()
+        : 3600;
+    return Duration(seconds: seconds);
+  }
+
+  Future<void> _waitForTerminal(
+    Session session,
+    Future<void> callback, {
+    required Duration timeout,
+  }) async {
+    await Future.any([callback, _pollUntilTerminal(session)]).timeout(timeout);
+  }
+
+  Future<void> _pollUntilTerminal(Session session) async {
+    while (true) {
+      try {
+        final state = await session.getState().timeout(const Duration(seconds: 3));
+        if (state == SessionState.completed || state == SessionState.failed) {
+          return;
+        }
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(seconds: 1));
+    }
+  }
+
+  Future<Session> _sessionFromHistory(Session session) async {
+    final id = session.getSessionId();
+    if (id == null) return session;
+    return await FFmpegKitConfig.getSession(id) ?? session;
+  }
+
+  Future<AppFailure?> _failureOf(Session session) async {
+    try {
+      final code = await session.getReturnCode().timeout(
+        const Duration(seconds: 3),
+      );
+      if (ReturnCode.isSuccess(code)) return null;
+      return AppFailure(
+        _cancelled || ReturnCode.isCancel(code)
+            ? tr('已取消本地媒体处理')
+            : tr('本地媒体处理失败（{0}），原分集已保留。', [code?.getValue() ?? -1]),
+      );
+    } catch (_) {
+      return AppFailure(tr('无法读取媒体处理结果，原分集已保留。'));
+    }
+  }
+
+  Future<bool> _cancelAndWait(Session session) async {
+    final id = session.getSessionId();
+    if (id != null) {
+      try {
+        await FFmpegKit.cancel(id);
+      } catch (_) {}
+    }
+    try {
+      await _pollUntilTerminal(session).timeout(const Duration(seconds: 30));
+      return true;
+    } on TimeoutException {
+      return false;
+    }
   }
 }
 

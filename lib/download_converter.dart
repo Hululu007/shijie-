@@ -26,14 +26,20 @@ class DownloadConverter extends ChangeNotifier {
   final DownloadOverview downloads;
   final MediaExecutor executor;
   AppLifecycleListener? _lifecycle;
-  final _skipped = <String>{};
+  final _retryAt = <String, DateTime>{};
+  final _beginFailures = <String, int>{};
   final _danmakuQueue = <({DownloadJob job, int durationMs})>[];
+  Timer? _retryTimer;
   String? _current;
   double? _progress;
   bool _cachingDanmaku = false;
   bool _cancelled = false, _suspended = false, _disposed = false;
 
   double? progressOf(String id) => id == _current ? _progress : null;
+
+  bool isWaiting(String id) =>
+      id != _current &&
+      downloads.jobs.any((job) => job.id == id && job.converting);
 
   static List<String> arguments(
     DownloadConversion work, {
@@ -73,9 +79,12 @@ class DownloadConverter extends ChangeNotifier {
   ];
 
   void _sync() {
-    _skipped.removeWhere(
-      (id) => !downloads.jobs.any((job) => job.id == id && job.converting),
-    );
+    final converting = {
+      for (final job in downloads.jobs)
+        if (job.converting) job.id,
+    };
+    _retryAt.removeWhere((id, _) => !converting.contains(id));
+    _beginFailures.removeWhere((id, _) => !converting.contains(id));
     final current = _current;
     if (current != null) {
       if (!downloads.jobs.any((job) => job.id == current && job.converting)) {
@@ -84,9 +93,18 @@ class DownloadConverter extends ChangeNotifier {
       return;
     }
     if (_suspended || _disposed) return;
+    final now = DateTime.now();
+    DateTime? nextRetryAt;
     DownloadJob? next;
     for (final job in downloads.jobs) {
-      if (!job.converting || _skipped.contains(job.id)) continue;
+      if (!job.converting) continue;
+      final retryAt = _retryAt[job.id];
+      if (retryAt != null && retryAt.isAfter(now)) {
+        if (nextRetryAt == null || retryAt.isBefore(nextRetryAt)) {
+          nextRetryAt = retryAt;
+        }
+        continue;
+      }
       if (next == null ||
           job.created < next.created ||
           job.created == next.created &&
@@ -94,7 +112,13 @@ class DownloadConverter extends ChangeNotifier {
         next = job;
       }
     }
-    if (next != null) unawaited(_convert(next));
+    if (next != null) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      unawaited(_convert(next));
+    } else if (nextRetryAt != null) {
+      _wakeAt(nextRetryAt);
+    }
   }
 
   Future<void> _convert(DownloadJob job) async {
@@ -105,14 +129,18 @@ class DownloadConverter extends ChangeNotifier {
     final profileEpoch = downloads.store.profileEpoch;
     var result = 'cancel';
     var durationMs = 0;
+    var leased = false;
     var committed = false;
     try {
       final DownloadConversion work;
       try {
         work = await repository.beginConversion(job.id);
-      } catch (_) {
-        _skipped.add(job.id);
-        rethrow;
+        leased = true;
+        _beginFailures.remove(job.id);
+        _retryAt.remove(job.id);
+      } catch (error) {
+        await _handleBeginFailure(job, error);
+        return;
       }
       if (_cancelled) return;
       final duration = await _duration(work.input);
@@ -164,14 +192,17 @@ class DownloadConverter extends ChangeNotifier {
         );
       }
     } finally {
-      try {
-        await repository.finishConversion(
+      if (leased) {
+        final completion = await _finishConversion(
           job.id,
           result,
           durationMs: durationMs,
         );
-        committed = result == 'done';
-      } catch (_) {}
+        committed = completion.committed;
+        if (!completion.delivered) {
+          _scheduleRetry(job.id);
+        }
+      }
       _current = null;
       _progress = null;
       if (!_disposed) {
@@ -193,6 +224,82 @@ class DownloadConverter extends ChangeNotifier {
       }
       await _export(job);
     }
+  }
+
+  Future<void> _handleBeginFailure(DownloadJob job, Object error) async {
+    final attempt = (_beginFailures[job.id] ?? 0) + 1;
+    _beginFailures[job.id] = attempt;
+    if (attempt >= 4) {
+      _retryAt.remove(job.id);
+      try {
+        await repository.finishConversion(job.id, 'failed');
+      } catch (finishError) {
+        DiaryService.add(
+          '[下载] ${job.drama.title} 第 ${job.episode.number} 集无法结束处理：$finishError',
+        );
+      }
+      DiaryService.add(
+        '[下载] ${job.drama.title} 第 ${job.episode.number} 集处理启动失败：$error',
+      );
+      return;
+    }
+    final delay = switch (attempt) {
+      1 => const Duration(seconds: 2),
+      2 => const Duration(seconds: 8),
+      _ => const Duration(seconds: 30),
+    };
+    _retryAt[job.id] = DateTime.now().add(delay);
+    DiaryService.add(
+      '[下载] ${job.drama.title} 第 ${job.episode.number} 集处理启动失败，稍后重试：$error',
+    );
+  }
+
+  Future<({bool committed, bool delivered})> _finishConversion(
+    String id,
+    String result, {
+    required int durationMs,
+  }) async {
+    Object? lastError;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        await repository.finishConversion(
+          id,
+          result,
+          durationMs: durationMs,
+        );
+        return (committed: result == 'done', delivered: true);
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) {
+          await Future<void>.delayed(Duration(seconds: 1 << attempt));
+        }
+      }
+    }
+    final job = downloads.jobs.where((job) => job.id == id).firstOrNull;
+    if (job != null) {
+      DiaryService.add(
+        '[下载] ${job.drama.title} 第 ${job.episode.number} 集处理结果保存失败：$lastError',
+      );
+    }
+    return (committed: false, delivered: false);
+  }
+
+  void _scheduleRetry(String id) {
+    if (!downloads.jobs.any((job) => job.id == id && job.converting)) return;
+    _retryAt[id] = DateTime.now().add(const Duration(seconds: 5));
+  }
+
+  void _wakeAt(DateTime at) {
+    final delay = at.difference(DateTime.now());
+    if (delay <= Duration.zero) {
+      _sync();
+      return;
+    }
+    _retryTimer?.cancel();
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      _sync();
+    });
   }
 
   void _enqueueDanmakuCache(DownloadJob job, int durationMs) {
@@ -279,6 +386,8 @@ class DownloadConverter extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _danmakuQueue.clear();
+    _retryTimer?.cancel();
+    _retryTimer = null;
     downloads.removeListener(_sync);
     _lifecycle?.dispose();
     _cancel();

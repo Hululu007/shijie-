@@ -66,8 +66,9 @@ type coverDownload struct {
 type coverFetchRequest struct {
 	dramaID   string
 	source    string
-	address   string
+	address   *url.URL
 	referer   string
+	headers   coverRequestHeaders
 	kind      string
 	transform imageTransformProvider
 }
@@ -89,7 +90,7 @@ type nativeCoverCache struct {
 	slots       chan struct{}
 	thumbSlots  chan struct{}
 	repairSlots chan struct{}
-	repairs     map[string]*nativeCoverRepair
+	repairs     map[nativeCoverRepairKey]*nativeCoverRepair
 	failed      map[string]time.Time
 	size        int64
 	limit       int64
@@ -100,7 +101,7 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 		directory: filepath.Join(directory, "covers-v1"), downloader: downloader,
 		entries: map[string]nativeCoverEntry{}, pending: map[string]*nativeCoverCall{},
 		slots: make(chan struct{}, 4), thumbSlots: make(chan struct{}, 2), limit: nativeCoverCacheBytes,
-		repairSlots: make(chan struct{}, 1), repairs: map[string]*nativeCoverRepair{},
+		repairSlots: make(chan struct{}, 1), repairs: map[nativeCoverRepairKey]*nativeCoverRepair{},
 		failed: map[string]time.Time{},
 	}
 	files, _ := os.ReadDir(cache.directory)
@@ -146,14 +147,18 @@ func ValidNativeCoverURL(address *url.URL) bool {
 }
 
 func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDrama, force bool) (string, error) {
-	drama.Cover = NormalizeNativeCoverAddress(cache.downloader.repairCover(drama))
+	address, headers := parseNativeCoverAddress(cache.downloader.repairCover(drama))
+	if address == nil {
+		return "", errors.New("海报地址无效")
+	}
 	source := canonicalProviderSource(drama.Source)
 	if source == "" {
 		source = SourceFromDramaID(drama.ID)
 	}
 	return cache.loadImage(ctx, coverFetchRequest{
-		dramaID: drama.ID, source: source, address: drama.Cover, kind: "cover",
-		referer:   nativeCoverReferer(cache.downloader, source, drama.Cover),
+		dramaID: drama.ID, source: source, address: address, kind: "cover",
+		referer:   nativeCoverReferer(cache.downloader, source, address.String()),
+		headers:   headers,
 		transform: cache.imageTransformFor(source),
 	}, force)
 }
@@ -170,12 +175,10 @@ func (cache *nativeCoverCache) imageTransformFor(source string) imageTransformPr
 }
 
 func (cache *nativeCoverCache) loadImage(ctx context.Context, request coverFetchRequest, force bool) (string, error) {
-	request.address = NormalizeNativeCoverAddress(request.address)
-	address, err := url.Parse(request.address)
-	if err != nil || !ValidNativeCoverURL(address) {
-		return "", errors.New("海报地址无效")
+	identity := request.source + "\x00" + request.address.String() + "\x00" + request.referer
+	if request.headers != (coverRequestHeaders{}) {
+		identity += "\x00cover-request-headers\x00" + request.headers.suffix()
 	}
-	identity := request.source + "\x00" + request.address + "\x00" + request.referer
 	if request.transform != nil {
 		revision := request.transform.imageTransformRevision()
 		identity += "\x00image-transform-v1\x00" + request.kind + "\x00" + hex.EncodeToString(revision[:])
@@ -371,7 +374,7 @@ func pruneNativeCoverFailures(cache *nativeCoverCache, now time.Time) {
 }
 
 func (cache *nativeCoverCache) download(ctx context.Context, imageRequest coverFetchRequest, validators coverValidators) (coverDownload, error) {
-	address, referer := imageRequest.address, imageRequest.referer
+	address, referer := imageRequest.address.String(), imageRequest.referer
 	var decoder imageTransformDecoder
 	if imageRequest.transform != nil {
 		transform, err := imageRequest.transform.imageTransform(ctx, imageRequest.kind, address)
@@ -388,15 +391,28 @@ func (cache *nativeCoverCache) download(ctx context.Context, imageRequest coverF
 	if imageRequest.kind != "cover" && decoder == nil {
 		return coverDownload{}, nil
 	}
-	request, err := http.NewRequestWithContext(context.WithValue(ctx, nativeCoverNetworkKey{}, true), http.MethodGet, address, nil)
+	ctx = context.WithValue(ctx, nativeCoverNetworkKey{}, true)
+	headers := imageRequest.headers
+	if headers.userAgent != "" || headers.cookie != "" {
+		ctx = context.WithValue(ctx, coverBrowserRequestKey{}, coverBrowserRequest{
+			address: imageRequest.address, userAgent: headers.userAgent, hasCookie: headers.cookie != "",
+		})
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return coverDownload{}, err
 	}
 	if decoder != nil && !imageRequest.transform.allowsImageAddress(request.URL) {
 		return coverDownload{}, errors.New("模块清单未声明访问图片地址")
 	}
-	request.Header.Set("User-Agent", UserAgent)
-	request.Header.Set("Referer", referer)
+	request.Header.Set("User-Agent", FirstNonEmpty(headers.userAgent, UserAgent))
+	request.Header.Set("Referer", FirstNonEmpty(headers.referer, referer))
+	if headers.cookie != "" {
+		request.Header.Set("Cookie", headers.cookie)
+	}
+	if headers.origin != "" {
+		request.Header.Set("Origin", headers.origin)
+	}
 	request.Header.Set("Accept", "image/webp,image/jpeg,image/png,image/gif,*/*;q=0.5")
 	request.Header.Set("Sec-Fetch-Mode", "no-cors")
 	request.Header.Set("Sec-Fetch-Dest", "image")
@@ -407,7 +423,7 @@ func (cache *nativeCoverCache) download(ctx context.Context, imageRequest coverF
 		request.Header.Set("If-Modified-Since", validators.LastModified)
 	}
 	client := *cache.downloader.client
-	if decoder != nil {
+	if decoder != nil || headers.cookie != "" {
 		client.Jar = nil
 	}
 	client.CheckRedirect = func(request *http.Request, via []*http.Request) error {
@@ -416,8 +432,24 @@ func (cache *nativeCoverCache) download(ctx context.Context, imageRequest coverF
 		}
 		request.Header.Del("If-None-Match")
 		request.Header.Del("If-Modified-Since")
+		sameOrigin := sameCoverOrigin(via[0].URL, request.URL)
+		if !sameOrigin {
+			if headers.userAgent != "" {
+				request.Header.Set("User-Agent", UserAgent)
+			}
+			if headers.cookie != "" {
+				request.Header.Del("Cookie")
+			}
+			if headers.origin != "" {
+				request.Header.Del("Origin")
+			}
+		}
 		if decoder == nil {
-			request.Header.Set("Referer", referer)
+			redirectReferer := referer
+			if sameOrigin {
+				redirectReferer = FirstNonEmpty(headers.referer, referer)
+			}
+			request.Header.Set("Referer", redirectReferer)
 			return nil
 		}
 		previous := via[len(via)-1]
@@ -425,22 +457,21 @@ func (cache *nativeCoverCache) download(ctx context.Context, imageRequest coverF
 			previous.URL.Scheme == "https" && request.URL.Scheme != "https" {
 			return errors.New("图片重定向地址未获允许")
 		}
-		request.Header.Del("Referer")
-		if previous.URL.Scheme == request.URL.Scheme && strings.EqualFold(previous.URL.Host, request.URL.Host) {
-			if previousReferer := previous.Header.Get("Referer"); previousReferer != "" {
-				request.Header.Set("Referer", previousReferer)
-			}
+		switch {
+		case sameOrigin && headers.referer != "":
+			request.Header.Set("Referer", headers.referer)
+		case sameCoverOrigin(previous.URL, request.URL):
+			request.Header.Set("Referer", previous.Header.Get("Referer"))
+		default:
+			request.Header.Del("Referer")
 		}
 		return nil
 	}
 	response, err := client.Do(request)
-	if err != nil && isCoverCertificateFailure(err) {
+	if err != nil && headers.cookie == "" && isCoverCertificateFailure(err) {
 		if lenient := cache.downloader.coverLenientClient(); lenient != nil {
-			retry, retryErr := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
-			if retryErr == nil {
-				retry.Header = request.Header.Clone()
-				response, err = lenient.Do(retry)
-			}
+			lenient.CheckRedirect = client.CheckRedirect
+			response, err = lenient.Do(request.Clone(request.Context()))
 		}
 	}
 	if err != nil {

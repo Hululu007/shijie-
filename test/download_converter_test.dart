@@ -258,7 +258,7 @@ void main() {
     await pumpEventQueue();
 
     expect(repository.begun, ['hongguo:a:2']);
-    expect(repository.finished, ['hongguo:a:2|cancel']);
+    expect(repository.finished, isEmpty);
     expect(executor.runs, isEmpty);
   });
 

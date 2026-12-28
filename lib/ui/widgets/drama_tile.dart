@@ -170,7 +170,7 @@ class DramaTile extends StatelessWidget {
   /// 封面宽高比。网格用 2:3，瀑布流用 3:4，列表用 16:9。
   final double coverAspect;
 
-  /// 标题最多几行；瀑布流按 3 行算高度差。
+  /// 标题最多几行；0 表示隐藏。
   final int titleLines;
 
   /// 是否显示副标题（分类）。瀑布流空间紧张时可以关掉。
@@ -214,9 +214,11 @@ class DramaTile extends StatelessWidget {
     final title =
         scaler.scale(titleStyle(context).fontSize!) * 1.3 * titleLines;
     final subtitle = showSubtitle
-        ? 2 + scaler.scale(subtitleStyle(context).fontSize!) * 1.3
+        ? (titleLines > 0 ? 2 : 0) +
+              scaler.scale(subtitleStyle(context).fontSize!) * 1.3
         : 0.0;
-    return (width / coverAspect + 4 + title + subtitle).ceilToDouble();
+    final captionGap = titleLines > 0 || showSubtitle ? 4 : 0;
+    return (width / coverAspect + captionGap + title + subtitle).ceilToDouble();
   }
 
   @override
@@ -245,15 +247,16 @@ class DramaTile extends StatelessWidget {
     focusNode: focusNode,
     autofocus: autofocus,
     caption: [
-      const SizedBox(height: 4),
-      _line(
-        context,
-        drama.title,
-        titleStyle(context, watched: watched),
-        titleLines,
-      ),
+      if (titleLines > 0 || showSubtitle) const SizedBox(height: 4),
+      if (titleLines > 0)
+        _line(
+          context,
+          drama.title,
+          titleStyle(context, watched: watched),
+          titleLines,
+        ),
       if (showSubtitle) ...[
-        const SizedBox(height: 2),
+        if (titleLines > 0) const SizedBox(height: 2),
         _line(
           context,
           subtitle ?? drama.subtitleLabel,

@@ -59,6 +59,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     seekStep: _seekStep.inSeconds,
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
+  bool _refreshQueued = false;
   Player? _bound;
   double? _seekValue;
   SeekDragHaptic? _seekHaptic;
@@ -129,7 +130,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   }
 
   void _refresh() {
-    if (mounted) setState(() {});
+    if (!mounted || _refreshQueued) return;
+    _refreshQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshQueued = false;
+      if (mounted) setState(() {});
+    });
   }
 
   void _saveFailed() {

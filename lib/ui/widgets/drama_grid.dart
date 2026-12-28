@@ -472,7 +472,7 @@ class _SkeletonTile extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 9),
+        if (titleLines > 0) const SizedBox(height: 9),
         for (var line = 0; line < titleLines; line++)
           bar(title, line == 0 ? .9 : .6),
         if (showSubtitle) ...[const SizedBox(height: 4), bar(subtitle, .4)],
@@ -1137,7 +1137,7 @@ class DramaSliverWaterfall extends StatelessWidget {
     this.subtitleOf,
     this.columns = 0,
     this.showSubtitle = true,
-    this.titleLines = 0,
+    this.titleLines,
   });
 
   final double width;
@@ -1155,8 +1155,8 @@ class DramaSliverWaterfall extends StatelessWidget {
   /// 自定义列数；0 表示自动。
   final int columns;
 
-  /// 自定义标题行数；0 表示按标题长度自动。
-  final int titleLines;
+  /// 自定义标题行数；null 表示自动，0 表示隐藏。
+  final int? titleLines;
 
   static const _gap = 8.0;
   static const _maxTitleLines = 3;
@@ -1167,17 +1167,19 @@ class DramaSliverWaterfall extends StatelessWidget {
     return width < 520 ? 2 : (width / 180).floor().clamp(2, 6);
   }
 
-  static int resolveTitleLines(int titleLines) =>
-      titleLines >= 1 && titleLines <= _maxTitleLines ? titleLines : 0;
+  static int? _resolveTitleLines(int? titleLines) => switch (titleLines) {
+    final int lines when lines >= 0 && lines <= _maxTitleLines => lines,
+    _ => null,
+  };
 
   /// 估算标题占几行：中文按「每行 width/fontSize 个字」粗算。
   static int _titleLines(
     BuildContext context,
     String title,
     double colWidth,
-    int fixed,
+    int? fixed,
   ) {
-    if (fixed > 0) return fixed;
+    if (fixed != null) return fixed;
     final fontSize = DramaTile.titleStyle(context).fontSize ?? 14;
     final scaler = MediaQuery.textScalerOf(context).scale(fontSize);
     final perLine = (colWidth / scaler).floor().clamp(2, 100);
@@ -1185,24 +1187,25 @@ class DramaSliverWaterfall extends StatelessWidget {
     return (length / perLine).ceil().clamp(1, _maxTitleLines);
   }
 
+  static double _estimatedCaptionExtent(int lines, bool showSubtitle) =>
+      (lines > 0 ? 4.0 : 0.0) + lines * 20 + (showSubtitle ? 20 : 0);
+
   static double _estimatedExtent(
     BuildContext context,
     Drama drama,
     double columnWidth,
     bool showSubtitle,
-    int titleLines,
+    int? titleLines,
   ) {
     final lines = _titleLines(
       context,
       drama.title,
       columnWidth,
-      resolveTitleLines(titleLines),
+      _resolveTitleLines(titleLines),
     );
     final aspect = CoverAspectCache.of(drama.id) ?? waterfallCoverAspect;
     return columnWidth / aspect +
-        4 +
-        lines * 20 +
-        (showSubtitle ? 20 : 0) +
+        _estimatedCaptionExtent(lines, showSubtitle) +
         _gap;
   }
 
@@ -1213,7 +1216,7 @@ class DramaSliverWaterfall extends StatelessWidget {
     double height,
     List<Drama> sample,
     bool showSubtitle,
-    int titleLines,
+    int? titleLines,
   ) {
     final count = resolveColumns(width, columns);
     final columnWidth = (width - _gap * (count - 1)) / count;
@@ -1223,9 +1226,10 @@ class DramaSliverWaterfall extends StatelessWidget {
     ];
     final fallback = extents.isEmpty
         ? columnWidth / waterfallCoverAspect +
-              4 +
-              20 +
-              (showSubtitle ? 20 : 0) +
+              _estimatedCaptionExtent(
+                _resolveTitleLines(titleLines) ?? 1,
+                showSubtitle,
+              ) +
               _gap
         : extents.reduce((a, b) => a + b) / extents.length;
     final heights = List.filled(count, 0.0);
@@ -1302,7 +1306,7 @@ class DramaSliverWaterfall extends StatelessWidget {
                   exploreBlur: exploreBlur,
                   subtitle: subtitleOf?.call(drama),
                   showSubtitle: showSubtitle,
-                  titleLines: resolveTitleLines(titleLines),
+                  titleLines: _resolveTitleLines(titleLines),
                   onTap: () => onOpen(drama),
                   onMore: onMore == null ? null : () => onMore!(drama),
                 ),
@@ -1324,9 +1328,9 @@ class _WaterfallCard extends StatelessWidget {
     required this.exploreBlur,
     required this.showSubtitle,
     required this.onTap,
+    required this.titleLines,
     this.rank,
     this.subtitle,
-    this.titleLines = 0,
     this.onMore,
   });
 
@@ -1339,7 +1343,7 @@ class _WaterfallCard extends StatelessWidget {
   final VoidCallback onTap;
   final int? rank;
   final String? subtitle;
-  final int titleLines;
+  final int? titleLines;
   final VoidCallback? onMore;
 
   @override
@@ -1374,17 +1378,16 @@ class _WaterfallCard extends StatelessWidget {
                 ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
-              child: Text(
-                drama.title,
-                maxLines: titleLines > 0
-                    ? titleLines
-                    : DramaSliverWaterfall._maxTitleLines,
-                overflow: TextOverflow.ellipsis,
-                style: DramaTile.titleStyle(context, watched: watched),
+            if (titleLines != 0)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
+                child: Text(
+                  drama.title,
+                  maxLines: titleLines ?? DramaSliverWaterfall._maxTitleLines,
+                  overflow: TextOverflow.ellipsis,
+                  style: DramaTile.titleStyle(context, watched: watched),
+                ),
               ),
-            ),
             if (showSubtitle)
               Padding(
                 padding: const EdgeInsets.fromLTRB(2, 3, 2, 0),

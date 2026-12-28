@@ -93,6 +93,46 @@ func (fixture browserFixtureClient) Do(request *fhttp.Request) (*fhttp.Response,
 
 func (browserFixtureClient) CloseIdleConnections() {}
 
+func TestBrowserCoverPreservesSuffixHeaders(t *testing.T) {
+	const source = "browsercoverfixture"
+	const address = "https://covers.example.invalid/cover.jpg"
+	const referer = "https://site.example.invalid/catalog"
+	data := t.TempDir()
+	writeBrowserModuleFixture(t, data, source, `{"id":"browsercoverfixture","name":"Cover fixture","runtime":"js","api":1,"adult":false,
+"hosts":["covers.example.invalid"],"baseUrl":"https://covers.example.invalid","browserFingerprint":true}`, `module.exports = {};`)
+	engine, err := newNativeEngine(data, t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	browser := engine.downloader.client.Transport.(*http3FallbackTransport).tcp.(*huangguoBrowserTransport)
+	browser.newClient = func(_ string, ownCookies bool) (browserHTTPClient, error) {
+		if !ownCookies {
+			t.Error("browser client should use the cover request's cookies")
+		}
+		return browserFixtureClient(func(r *fhttp.Request) (*fhttp.Response, error) {
+			want := map[string]string{
+				"user-agent": "CoverAgent", "referer": referer, "cookie": "session=fixture",
+				"origin": "https://site.example.invalid", "sec-fetch-dest": "image",
+			}
+			for name, value := range want {
+				if got := r.Header[name]; len(got) != 1 || got[0] != value {
+					t.Errorf("%s = %v, want %q", name, got, value)
+				}
+			}
+			if r.URL.String() != address {
+				t.Errorf("request address = %s", r.URL)
+			}
+			body := strings.NewReader("\x89PNG\r\n\x1a\ncover")
+			return &fhttp.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body), ContentLength: int64(body.Len())}, nil
+		}), nil
+	}
+	drama := LibraryDrama{ID: source + ":1", Source: source,
+		Cover: address + "@Referer=" + referer + "@User-Agent=CoverAgent@Cookie=session=fixture@Origin=https://site.example.invalid"}
+	if _, err := engine.covers.loadAddress(context.Background(), drama, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBrowserMediaTransportPreservesPlaybackAndDownloadRequests(t *testing.T) {
 	const source = "browsermediafixture"
 	const origin = "https://cdn.media.example.invalid"
@@ -191,7 +231,7 @@ func TestBrowserMediaTransportPreservesPlaybackAndDownloadRequests(t *testing.T)
 		t.Fatal(err)
 	}
 	cover, err := engine.covers.download(withProxySource(ctx, source), coverFetchRequest{
-		source: source, kind: "cover", address: origin + "/cover.jpg", referer: "https://list.media.example.invalid/watch",
+		source: source, kind: "cover", address: nativeCoverURL(origin + "/cover.jpg"), referer: "https://list.media.example.invalid/watch",
 	}, coverValidators{ETag: `"fixture-cover"`})
 	if err != nil || !cover.notModified {
 		t.Fatalf("cover revalidation = %v, %v", cover.notModified, err)

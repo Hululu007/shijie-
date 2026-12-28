@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
@@ -14,6 +16,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/slider_tile.dart';
+import 'interface_scale_tile.dart';
 import 'settings_rows.dart';
 
 Map<String, String> get themeModes => {
@@ -38,12 +41,18 @@ Map<String, String> get availableDisplayModes => {
 String platformDisplayMode(String mode) =>
     mode == 'window' && !desktopPlatform ? 'pad' : mode;
 
-String _languageLabel(String key) =>
-    key == 'system' ? tr(appLanguages[key]!) : appLanguages[key]!;
+String _languageLabel(String key) => tr(appLanguages[key]!);
 
 class AppearanceSettings extends StatelessWidget {
-  const AppearanceSettings({super.key, required this.store});
+  const AppearanceSettings({
+    super.key,
+    required this.store,
+    this.targetKeys = const {},
+  });
   final LocalStore store;
+  final Map<String, GlobalKey> targetKeys;
+
+  GlobalKey? _key(String id) => targetKeys[id];
 
   @override
   Widget build(BuildContext context) {
@@ -57,6 +66,7 @@ class AppearanceSettings extends StatelessWidget {
         GroupCard(
           children: [
             SettingsTile(
+              key: _key('appearance.language'),
               title: tr('语言'),
               subtitle: _languageLabel(store.language),
               onTap: () async {
@@ -79,6 +89,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const PanelDivider(),
             SettingsTile(
+              key: _key('appearance.theme'),
               title: tr('主题模式'),
               subtitle: themeModes[store.themeMode] ?? themeModes['system']!,
               onTap: () async {
@@ -98,6 +109,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const PanelDivider(),
             SwitchTile(
+              key: _key('appearance.frosted'),
               title: tr('毛玻璃皮肤'),
               subtitle: tr('为设置、站源、模块按钮和播放器面板使用半透明玻璃效果'),
               value: store.frostedSkin,
@@ -106,6 +118,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const PanelDivider(),
             SwitchTile(
+              key: _key('appearance.pureBlack'),
               title: tr('纯黑深色模式'),
               subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),
               value: store.pureBlack,
@@ -114,6 +127,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
             const PanelDivider(),
             SwitchTile(
+              key: _key('appearance.systemColor'),
               title: tr('跟随系统取色'),
               subtitle: systemColorAvailable
                   ? tr('Android 12 及以上跟随壁纸，Windows 跟随系统强调色')
@@ -184,7 +198,7 @@ class AppearanceSettings extends StatelessWidget {
           ],
         ),
         _DockSection(store: store),
-        _DockOrderSection(store: store),
+        _DockOrderSection(store: store, targetKeys: targetKeys),
         _HeaderSection(store: store),
         GroupCard(
           children: [
@@ -300,6 +314,7 @@ class AppearanceSettings extends StatelessWidget {
         GroupCard(
           children: [
             SettingsTile(
+              key: _key('appearance.displayMode'),
               title: tr('界面模式'),
               subtitle: displayModes[platformDisplayMode(store.displayMode)]!,
               onTap: () async {
@@ -317,6 +332,10 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
+            if (Platform.isAndroid) ...[
+              const PanelDivider(),
+              const InterfaceScaleTile(),
+            ],
           ],
         ),
       ],
@@ -547,9 +566,13 @@ class _DockSectionState extends State<_DockSection> {
 }
 
 class _DockOrderSection extends StatelessWidget {
-  const _DockOrderSection({required this.store});
+  const _DockOrderSection({
+    required this.store,
+    required this.targetKeys,
+  });
 
   final LocalStore store;
+  final Map<String, GlobalKey> targetKeys;
 
   Future<void> _open(BuildContext context) async {
     final tabs = orderedAppTabs(
@@ -636,6 +659,7 @@ class _DockOrderSection extends StatelessWidget {
     return GroupCard(
       children: [
         SettingsTile(
+          key: targetKeys['appearance.dockOrder'],
           title: tr('底栏排序'),
           subtitle: tabs.isEmpty
               ? tr('没有可排序的底栏项目')

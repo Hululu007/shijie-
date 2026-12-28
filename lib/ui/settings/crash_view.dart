@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../crash_reporter.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
@@ -43,7 +44,7 @@ class _CrashViewState extends State<CrashView> {
     if (mounted) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('诊断记录已复制')));
+      ).showSnackBar(SnackBar(content: Text(tr('诊断记录已复制'))));
     }
   }
 
@@ -63,7 +64,7 @@ class _CrashViewState extends State<CrashView> {
                 child: TextButton.icon(
                   onPressed: _copy,
                   icon: const Icon(Icons.copy_rounded),
-                  label: const Text('复制全部'),
+                  label: Text(tr('复制全部')),
                 ),
               ),
               FocusRing(
@@ -74,7 +75,7 @@ class _CrashViewState extends State<CrashView> {
                     if (mounted) setState(() => _disk = null);
                   },
                   icon: const Icon(Icons.delete_outline_rounded),
-                  label: const Text('清空'),
+                  label: Text(tr('清空')),
                 ),
               ),
             ],
@@ -82,10 +83,10 @@ class _CrashViewState extends State<CrashView> {
         ),
         Expanded(
           child: !_loaded
-              ? const StatusView(title: '读取中', icon: Icons.hourglass_empty)
+              ? StatusView(title: tr('读取中'), icon: Icons.hourglass_empty)
               : _entries.isEmpty
-              ? const StatusView(
-                  title: '暂无崩溃或退出记录',
+              ? StatusView(
+                  title: tr('暂无崩溃或退出记录'),
                   icon: Icons.verified_outlined,
                 )
               : Padding(

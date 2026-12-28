@@ -181,11 +181,25 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 	}
 	manager.mu.Lock()
 	defer manager.mu.Unlock()
+	record := manager.jobs[id]
 	if !manager.converting[id] {
+		if record != nil && record.State == "completed" && result == "done" {
+			return nil
+		}
+		if record != nil && record.State == "failed" && result == "failed" {
+			return nil
+		}
+		if record != nil && record.State == "converting" && result != "failed" {
+			manager.converting[id] = true
+		}
+		if record != nil && record.State == "converting" && result == "failed" {
+			record.State, record.Error = "failed", "转换失败，点击继续下载"
+			record.FailureCount = min(nativeDownloadRestartAfter, record.FailureCount+1)
+			return manager.saveLocked()
+		}
 		return errors.New("该集没有正在进行的处理")
 	}
 	delete(manager.converting, id)
-	record := manager.jobs[id]
 	if record == nil {
 		return nil
 	}

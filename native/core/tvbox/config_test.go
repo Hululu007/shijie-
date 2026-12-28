@@ -2,6 +2,7 @@ package tvbox
 
 import (
 	"encoding/base64"
+	"slices"
 	"testing"
 )
 
@@ -44,6 +45,38 @@ func TestParseBase64ObfuscatedConfig(t *testing.T) {
 	}
 	if len(cfg.Sites) != 1 || cfg.Sites[0].Key != "k1" || !cfg.Sites[0].Supported {
 		t.Fatalf("unexpected sites: %+v", cfg.Sites)
+	}
+}
+
+func TestParseAPISiteConfig(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`{
+		"sites":[{"key":"original","name":"既有站","type":1,"api":"https://EXAMPLE.com/vod/"}],
+		"api_site":[
+			{"name":"重复","api":"https://example.com/vod"},
+			{"name":"AV-采集","api":"https://cms.example.com/api/Vod","detail":"https://cms.example.com/","paichu":"3, 7，3"},
+			{"name":"重复改名","api":"https://CMS.EXAMPLE.COM/api/Vod/"},
+			{"name":"不同路径","api":"https://cms.example.com/api/vod","paichu":[8,"9"]},
+			{"name":"无效","api":"https://"},
+			{"name":"无效字段","api":123}
+		]
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.Sites) != 3 || cfg.Sites[0].Key != "original" {
+		t.Fatalf("sites = %+v", cfg.Sites)
+	}
+	first, second := cfg.Sites[1], cfg.Sites[2]
+	if !first.Supported || first.Kind != KindCMS || !first.Adult ||
+		first.DetailURL != "https://cms.example.com/" || !slices.Equal(first.ExcludedCategories, []string{"3", "7"}) {
+		t.Fatalf("first = %+v", first)
+	}
+	if second.Adult || second.Key == first.Key || !slices.Equal(second.ExcludedCategories, []string{"8", "9"}) {
+		t.Fatalf("second = %+v", second)
+	}
+	renamed, err := ParseConfig([]byte(`{"api_site":[{"name":"新名称","api":"https://cms.example.com/api/Vod"}]}`))
+	if err != nil || len(renamed.Sites) != 1 || renamed.Sites[0].Key != first.Key {
+		t.Fatalf("renamed = %+v, err = %v", renamed, err)
 	}
 }
 

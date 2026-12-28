@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -124,6 +125,33 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     return false;
   }
 
+  void _scrollWithWheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent ||
+        event.kind != PointerDeviceKind.mouse ||
+        event.scrollDelta.dx != 0 ||
+        event.scrollDelta.dy == 0) {
+      return;
+    }
+    final position = _scroll.positions.singleOrNull;
+    if (position == null ||
+        !position.hasContentDimensions ||
+        !position.physics.shouldAcceptUserOffset(position)) {
+      return;
+    }
+    final delta = axisDirectionIsReversed(position.axisDirection)
+        ? -event.scrollDelta.dy
+        : event.scrollDelta.dy;
+    final target = (position.pixels + delta).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    if (target == position.pixels) return;
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      position.pointerScroll(delta);
+      event.respond(allowPlatformDefault: false);
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
@@ -151,7 +179,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       ),
       _ => null,
     };
-    return Container(
+    final bar = Container(
       height: categoryButtonHeight(form),
       decoration: BoxDecoration(
         border: Border(bottom: BorderSide(color: colors.outlineVariant)),
@@ -266,6 +294,13 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
         ],
       ),
     );
+    return desktopPlatform && !television
+        ? Listener(
+            behavior: HitTestBehavior.opaque,
+            onPointerSignal: _scrollWithWheel,
+            child: bar,
+          )
+        : bar;
   }
 }
 

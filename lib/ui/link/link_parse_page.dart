@@ -7,9 +7,11 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/download_actions.dart';
+import '../modules/lan_transfer_dialog.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
+import '../widgets/choice_panel.dart';
 
 class LinkParsePage extends StatefulWidget {
   const LinkParsePage({super.key, required this.store});
@@ -21,35 +23,45 @@ class LinkParsePage extends StatefulWidget {
 }
 
 class _LinkParsePageState extends State<LinkParsePage> {
-  static const _supportedSites = [
-    'B 站',
-    '抖音',
-    '快手',
-    '小红书',
-    '西瓜视频',
-    '皮皮虾',
-    '视频号',
-    '腾讯视频',
-    'AcFun',
-    '爱奇艺',
-    '优酷',
-    '今日头条',
-    '乐视视频',
-    '百度视频',
-    '微博',
-    '网易云',
-    'QQ 音乐',
-    '酷我',
-    '酷狗',
-    'X',
-    'YouTube',
-    'TikTok',
-    'Instagram',
-    'Facebook',
-    'Reddit',
-    'Vimeo',
-    'Dailymotion',
-    '直链',
+  static const _supportedSiteGroups = [
+    (
+      '国内视频',
+      [
+        'B 站',
+        '抖音',
+        '快手',
+        '小红书',
+        '腾讯视频',
+        '爱奇艺',
+        '优酷',
+        '央视网',
+        'AcFun',
+        '西瓜视频',
+        '皮皮虾',
+        '视频号',
+        '今日头条',
+        '乐视视频',
+        '百度视频',
+        '微博',
+      ],
+    ),
+    (
+      '国际视频',
+      [
+        'YouTube',
+        'TikTok',
+        'Instagram',
+        'Facebook',
+        'X',
+        'Reddit',
+        'Vimeo',
+        'Dailymotion',
+        'TED',
+        'CGTN',
+      ],
+    ),
+    ('音乐平台', ['网易云', 'QQ 音乐', '酷我', '酷狗']),
+    ('其他链接', ['网页视频', '苹果 CMS', '直链']),
   ];
 
   final _controller = TextEditingController();
@@ -571,6 +583,16 @@ class _LinkParsePageState extends State<LinkParsePage> {
           style: const TextStyle(fontWeight: FontWeight.w800),
         ),
         centerTitle: false,
+        actions: [
+          Builder(
+            builder: (anchor) => TextButton.icon(
+              onPressed: () => _showSupportedSites(anchor),
+              icon: const Icon(Icons.info_outline_rounded, size: 18),
+              label: Text(tr('支持站点')),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SafeArea(
         top: false,
@@ -580,7 +602,7 @@ class _LinkParsePageState extends State<LinkParsePage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
               children: [
-                _hero(context, colors),
+                _hero(colors),
                 const SizedBox(height: 16),
                 _inputCard(context, colors),
                 if (_error case final error?) ...[
@@ -616,7 +638,50 @@ class _LinkParsePageState extends State<LinkParsePage> {
     );
   }
 
-  Widget _hero(BuildContext context, ColorScheme colors) => Container(
+  void _showSupportedSites(BuildContext anchor) {
+    showChoicePanel<void>(
+      context: anchor,
+      title: tr('支持站点'),
+      options: const [],
+      selected: null,
+      grid: ChoiceGrid.sources,
+      showCount: false,
+      body: (context) {
+        final text = Theme.of(context).textTheme;
+        final colors = Theme.of(context).colorScheme;
+        final separator = englishActive ? ', ' : '、';
+        return ListView.separated(
+          shrinkWrap: true,
+          primary: false,
+          padding: const EdgeInsets.only(top: 4),
+          itemCount: _supportedSiteGroups.length,
+          separatorBuilder: (_, _) => const Divider(height: 20),
+          itemBuilder: (_, index) {
+            final (group, sites) = _supportedSiteGroups[index];
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 4,
+              children: [
+                Text(
+                  tr(group),
+                  style: text.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                ),
+                Text(
+                  sites.map((site) => tr(site)).join(separator),
+                  style: text.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _hero(ColorScheme colors) => Container(
     padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
     decoration: BoxDecoration(
       borderRadius: BorderRadius.circular(26),
@@ -630,73 +695,45 @@ class _LinkParsePageState extends State<LinkParsePage> {
         ],
       ),
     ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    child: Row(
       children: [
-        Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(
-                color: colors.surface.withValues(alpha: .62),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.travel_explore_rounded,
-                size: 28,
-                color: colors.primary,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    tr('链接解析'),
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: colors.onPrimaryContainer,
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    tr('粘贴视频、音乐分享链接或直链，解析后可直接播放或下载。'),
-                    style: TextStyle(
-                      fontSize: 13,
-                      height: 1.45,
-                      color: colors.onPrimaryContainer.withValues(alpha: .82),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
+        Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            color: colors.surface.withValues(alpha: .62),
+            shape: BoxShape.circle,
+          ),
+          child: Icon(
+            Icons.travel_explore_rounded,
+            size: 28,
+            color: colors.primary,
+          ),
         ),
-        const SizedBox(height: 14),
-        Wrap(
-          spacing: 7,
-          runSpacing: 7,
-          children: [
-            for (final site in _supportedSites)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: colors.surface.withValues(alpha: .58),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  tr(site),
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: colors.onPrimaryContainer,
-                  ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr('链接解析'),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: colors.onPrimaryContainer,
                 ),
               ),
-          ],
+              const SizedBox(height: 4),
+              Text(
+                tr('粘贴视频、音乐分享链接或直链，解析后可直接播放或下载。'),
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: colors.onPrimaryContainer.withValues(alpha: .82),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     ),
@@ -741,6 +778,18 @@ class _LinkParsePageState extends State<LinkParsePage> {
                     tooltip: tr('清空'),
                     onPressed: _busy ? null : _clear,
                     icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                if (AppScope.of(context).television)
+                  IconButton(
+                    tooltip: tr('扫码输入'),
+                    onPressed: _busy
+                        ? null
+                        : () async {
+                            final url = await showLanAddressDialog(context);
+                            if (url == null || !mounted || _busy) return;
+                            setState(() => _controller.text = url);
+                          },
+                    icon: const Icon(Icons.qr_code_rounded, size: 20),
                   ),
                 IconButton(
                   tooltip: tr('粘贴'),

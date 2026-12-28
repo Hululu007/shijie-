@@ -11,6 +11,11 @@ import (
 
 type nativeCoverNetworkKey struct{}
 
+type nativeCoverRepairKey struct {
+	dramaID string
+	cover   string
+}
+
 type nativeCoverRepair struct {
 	done    chan struct{}
 	address string
@@ -18,27 +23,29 @@ type nativeCoverRepair struct {
 	retryAt time.Time
 }
 
-func (cache *nativeCoverCache) load(ctx context.Context, drama LibraryDrama, force bool) (string, error) {
+func (cache *nativeCoverCache) load(ctx context.Context, drama LibraryDrama, force bool) (string, string, error) {
+	key := nativeCoverRepairKey{dramaID: drama.ID, cover: drama.Cover}
 	cache.mu.Lock()
-	if repair := cache.repairs[drama.ID]; repair != nil && repair.address != "" {
+	if repair := cache.repairs[key]; repair != nil && repair.err == nil && repair.address != "" {
 		drama.Cover = repair.address
 	}
 	cache.mu.Unlock()
 	path, err := cache.loadAddress(ctx, drama, force)
 	if err == nil || ctx.Err() != nil {
-		return path, err
+		return path, drama.Cover, err
 	}
-	address, repairErr := cache.repair(ctx, drama, force)
+	address, repairErr := cache.repair(ctx, key, drama, force)
 	if repairErr != nil || address == "" || address == drama.Cover {
-		return "", err
+		return "", "", err
 	}
 	drama.Cover = address
-	return cache.loadAddress(ctx, drama, force)
+	path, err = cache.loadAddress(ctx, drama, force)
+	return path, address, err
 }
 
-func (cache *nativeCoverCache) repair(ctx context.Context, drama LibraryDrama, force bool) (string, error) {
+func (cache *nativeCoverCache) repair(ctx context.Context, key nativeCoverRepairKey, drama LibraryDrama, force bool) (string, error) {
 	cache.mu.Lock()
-	if previous := cache.repairs[drama.ID]; previous != nil {
+	if previous := cache.repairs[key]; previous != nil {
 		if previous.retryAt.IsZero() {
 			cache.mu.Unlock()
 			select {
@@ -54,9 +61,9 @@ func (cache *nativeCoverCache) repair(ctx context.Context, drama LibraryDrama, f
 		}
 	}
 	if len(cache.repairs) >= 512 {
-		for id, entry := range cache.repairs {
+		for key, entry := range cache.repairs {
 			if !entry.retryAt.IsZero() {
-				delete(cache.repairs, id)
+				delete(cache.repairs, key)
 				break
 			}
 		}
@@ -66,7 +73,7 @@ func (cache *nativeCoverCache) repair(ctx context.Context, drama LibraryDrama, f
 		}
 	}
 	call := &nativeCoverRepair{done: make(chan struct{})}
-	cache.repairs[drama.ID] = call
+	cache.repairs[key] = call
 	cache.mu.Unlock()
 	work, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -75,6 +82,7 @@ func (cache *nativeCoverCache) repair(ctx context.Context, drama LibraryDrama, f
 	select {
 	case cache.repairSlots <- struct{}{}:
 		address, err = cache.downloader.nativeCoverAddress(work, drama)
+		address = preserveNativeCoverHeaders(drama.Cover, NormalizeNativeCoverAddress(address))
 		<-cache.repairSlots
 	case <-work.Done():
 		err = work.Err()
@@ -94,18 +102,12 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 		}
 		engine.mu.Unlock()
 	}
-	path, err := engine.covers.load(ctx, drama, force)
+	path, address, err := engine.covers.load(ctx, drama, force)
 	if err != nil {
 		return nil, err
 	}
-	engine.covers.mu.Lock()
-	address := ""
-	if entry := engine.covers.repairs[drama.ID]; entry != nil {
-		address = entry.address
-	}
-	engine.covers.mu.Unlock()
 	if address != "" && address != drama.Cover {
-		engine.saveCoverAddress(drama.ID, address)
+		engine.saveCoverAddress(drama, address)
 	}
 	original := path
 	if thumbnail {
@@ -128,13 +130,13 @@ func (engine *nativeEngine) loadCover(ctx context.Context, drama LibraryDrama, f
 	return map[string]any{"path": path, "heic": isHEICImage(header[:count])}, nil
 }
 
-func (engine *nativeEngine) saveCoverAddress(id, address string) {
+func (engine *nativeEngine) saveCoverAddress(drama LibraryDrama, address string) {
 	engine.mu.Lock()
 	defer engine.mu.Unlock()
 	changed := false
 	for _, items := range engine.catalogs {
 		for index := range items {
-			if items[index].ID == id && items[index].Cover != address {
+			if items[index].ID == drama.ID && items[index].Cover == drama.Cover {
 				items[index].Cover = address
 				changed = true
 			}

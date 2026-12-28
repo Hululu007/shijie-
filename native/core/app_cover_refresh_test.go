@@ -3,11 +3,117 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestNativeCoverDownloadsWithSuffixHeadersAndCachesVariants(t *testing.T) {
+	const referer = "https://video.example.com/watch?item=cover"
+	var downloads atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" && r.URL.RawQuery == "x=a%40b" {
+			http.Redirect(w, r, "/image", http.StatusFound)
+			return
+		}
+		if r.URL.Path != "/image" || r.Referer() != referer ||
+			r.UserAgent() != "Cover Agent" || r.Header.Get("Origin") != "https://video.example.com" ||
+			(r.Header.Get("Cookie") != "session=one%2F" && r.Header.Get("Cookie") != "session=two%2F") {
+			http.Error(w, "unexpected image request", http.StatusForbidden)
+			return
+		}
+		downloads.Add(1)
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\ncover"))
+	}))
+	defer server.Close()
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{client: server.Client()})
+	address := server.URL + "/redirect?x=a%40b@Referer=" + referer + "@User-Agent=Cover Agent@Origin=https://video.example.com@Cookie=session="
+	load := func(session string) string {
+		t.Helper()
+		cover := NativeNormalize(Drama{ID: "example:1", Cover: address + session})
+		path, err := cache.loadAddress(context.Background(), cover, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	one, two := load("one%2F"), load("two%2F")
+	if one == two || load("one%2F") != one || downloads.Load() != 2 {
+		t.Fatalf("cache did not distinguish header variants; downloads = %d", downloads.Load())
+	}
+}
+
+func TestNativeCoverDoesNotForwardSuffixHeadersAcrossOrigins(t *testing.T) {
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Referer() == "https://video.example.com/watch" || r.UserAgent() == "CoverAgent" ||
+			r.Header.Get("Cookie") != "" || r.Header.Get("Origin") != "" {
+			http.Error(w, "unexpected cover headers", http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\ncover"))
+	}))
+	defer target.Close()
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Referer() != "https://video.example.com/watch" || r.UserAgent() != "CoverAgent" ||
+			r.Header.Get("Cookie") != "session=fixture" || r.Header.Get("Origin") != "https://video.example.com" {
+			http.Error(w, "missing cover headers", http.StatusBadRequest)
+			return
+		}
+		http.Redirect(w, r, target.URL+"/cover.png", http.StatusFound)
+	}))
+	defer source.Close()
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{client: source.Client()})
+	drama := LibraryDrama{ID: "example:1", Cover: source.URL + "/cover@Referer=https://video.example.com/watch@User-Agent=CoverAgent@Cookie=session=fixture@Origin=https://video.example.com"}
+	if _, err := cache.loadAddress(context.Background(), drama, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeCoverRepairKeepsHeaderVariantsSeparate(t *testing.T) {
+	const source = "coverrepairfixture"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/new" || (r.UserAgent() != "FixtureOne" && r.UserAgent() != "FixtureTwo") {
+			http.Error(w, "unexpected cover request", http.StatusForbidden)
+			return
+		}
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\ncover"))
+	}))
+	defer server.Close()
+	data := t.TempDir()
+	writeBrowserModuleFixture(t, data, source, fmt.Sprintf(
+		`{"id":%q,"name":"Cover fixture","runtime":"js","api":1,"adult":false,"baseUrl":%q,"hosts":["127.0.0.1"],"capabilities":["cover"]}`,
+		source, server.URL,
+	), `exports.coverAddress = (drama) => drama.cover.replace('/old@', '/new@');`)
+	engine, err := newNativeEngine(data, t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.downloader.client = server.Client()
+	one := LibraryDrama{ID: source + ":1", Source: source, Cover: server.URL + "/old@User-Agent=FixtureOne"}
+	two := LibraryDrama{ID: one.ID, Source: source, Cover: server.URL + "/old@User-Agent=FixtureTwo"}
+	engine.catalogs[source] = []LibraryDrama{one}
+	engine.catalogs[source+"|other"] = []LibraryDrama{two}
+	first, err := engine.loadCover(context.Background(), one, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := engine.catalogs[source][0].Cover; got != server.URL+"/new@User-Agent=FixtureOne" {
+		t.Fatalf("repaired cover = %q", got)
+	}
+	if got := engine.catalogs[source+"|other"][0].Cover; got != two.Cover {
+		t.Fatalf("repair overwrote the other variant: %q", got)
+	}
+	second, err := engine.loadCover(context.Background(), two, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first["path"] == second["path"] {
+		t.Fatal("cover repair reused the first variant")
+	}
+}
 
 func TestStaleCoverReturnsBeforeConditionalRefresh(t *testing.T) {
 	started, finish := make(chan string, 1), make(chan struct{})

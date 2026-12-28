@@ -1,0 +1,23 @@
+{
+  "id": "hsex",
+  "name": "好色TV",
+  "version": "1.0.0",
+  "description": "好色TV 片吧365 · 最新/最热/排行/短片分类 · 标准 TS 分片 HLS · 国内直连",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "好色TV",
+  "baseUrl": "https://hsex02.cc",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "hsex02.cc",
+    "*.hsex02.cc",
+    "simg-76.vcwinford.cc",
+    "*.vcwinford.cc",
+    "player.centercdn.top",
+    "*.centercdn.top"
+  ]
+}

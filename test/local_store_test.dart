@@ -482,6 +482,28 @@ void main() {
     });
   });
 
+  test(
+    'frame refresh persists on this device and is excluded from backups',
+    () async {
+      final store = await _open();
+      expect(store.frameKeepAlive, isFalse);
+      var changes = 0;
+      store.addListener(() => changes++);
+      await store.setFrameKeepAlive(true);
+      expect(changes, 1);
+
+      final backup =
+          jsonDecode(await store.exportBackup()) as Map<String, dynamic>;
+      expect(backup['settings'], isNot(contains('frameKeepAlive')));
+      final restarted = await restartStore(store);
+      expect(restarted.frameKeepAlive, isTrue);
+
+      (backup['settings'] as Map)['frameKeepAlive'] = false;
+      await restarted.importBackup(jsonEncode(backup));
+      expect(restarted.frameKeepAlive, isTrue);
+    },
+  );
+
   group('failed writes', () {
     Future<LocalStore> launch(_FailingFiles files) =>
         openStore({}, null, files);

@@ -124,13 +124,18 @@ class ModuleHealth {
   final bool inconclusive;
   final String basis;
 
-  String get label => ok
-      ? (basis == 'catalog' ? '列表或搜索可用 · $latencyMs ms' : '$latencyMs ms')
-      : inconclusive
-      ? '状态待确认'
-      : failures >= 2
-      ? '可能失效'
-      : '连接失败';
+  bool get playbackChecked => basis == 'playback';
+
+  String get label => switch (this) {
+    ModuleHealth(playbackChecked: true, ok: true) => '已取得播放链接 · $latencyMs ms',
+    ModuleHealth(playbackChecked: true) => '取流未通过',
+    ModuleHealth(ok: true, basis: 'catalog') => '列表或搜索可用 · $latencyMs ms',
+    ModuleHealth(ok: true, basis: 'probe') => '站点已响应 · $latencyMs ms',
+    ModuleHealth(ok: true) => '$latencyMs ms',
+    ModuleHealth(inconclusive: true) => '状态待确认',
+    ModuleHealth(failures: >= 2) => '可能失效',
+    _ => '连接失败',
+  };
 }
 
 String describeDynamicHostPolicy(SourceModule module) {

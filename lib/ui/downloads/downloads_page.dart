@@ -867,15 +867,22 @@ class _DownloadsPageState extends State<DownloadsPage>
     for (final job in view.pending) {
       counts[job.state] = (counts[job.state] ?? 0) + 1;
     }
+    final processing = view.pending
+        .where((job) => job.converting && !widget.converter.isWaiting(job.id))
+        .length;
+    final waiting = view.pending
+        .where((job) => job.converting && widget.converter.isWaiting(job.id))
+        .length;
     final summary = [
       for (final (state, label) in [
         ('downloading', tr('下载中')),
-        ('converting', tr('处理中')),
         ('queued', tr('等待')),
         ('paused', tr('已暂停')),
         ('failed', tr('失败')),
       ])
         if (counts[state] case final count?) '$label $count',
+      if (processing > 0) '${tr('处理中')} $processing',
+      if (waiting > 0) '${tr('等待处理')} $waiting',
     ].join(' · ');
     return ListView.separated(
       padding: EdgeInsets.fromLTRB(inset, 8, inset, 32),
@@ -903,6 +910,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                 conversion: widget.converter.progressOf(
                   view.pending[index - 1].id,
                 ),
+                waiting: widget.converter.isWaiting(view.pending[index - 1].id),
                 selected: view.selection?.contains(view.pending[index - 1].id),
                 busy: _busy,
                 onToggle: () => _toggle(view.pending[index - 1].id),
@@ -1144,6 +1152,7 @@ class _JobRow extends StatelessWidget {
     super.key,
     required this.job,
     required this.conversion,
+    required this.waiting,
     required this.selected,
     required this.busy,
     required this.onToggle,
@@ -1153,6 +1162,7 @@ class _JobRow extends StatelessWidget {
   });
   final DownloadJob job;
   final double? conversion;
+  final bool waiting;
   final bool? selected;
   final bool busy;
   final VoidCallback onToggle;
@@ -1168,6 +1178,8 @@ class _JobRow extends StatelessWidget {
     final converted = (conversion ?? 0) > 0 ? conversion : null;
     final state = downloading
         ? '${(job.progress * 100).round()}%'
+        : waiting
+        ? tr('等待处理')
         : converted != null
         ? '${job.stateLabel} ${(converted * 100).round()}%'
         : job.stateLabel;

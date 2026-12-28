@@ -1,0 +1,21 @@
+{
+  "id": "xvideos",
+  "name": "XVideos",
+  "version": "1.0.0",
+  "description": "XVideos 官方页面 · 最新/标签/上月最佳 · HLS 自适应 + MP4 备线",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "XVideos",
+  "baseUrl": "https://www.xvideos.com",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "www.xvideos.com",
+    "xvideos.com",
+    "*.xvideos.com",
+    "*.xvideos-cdn.com"
+  ]
+}

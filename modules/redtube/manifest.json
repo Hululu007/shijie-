@@ -1,0 +1,21 @@
+{
+  "id": "redtube",
+  "name": "RedTube",
+  "version": "1.0.0",
+  "description": "RedTube 官方公开页面 · 热门/最多观看/高分 · HLS + MP4 多画质",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "RedTube",
+  "baseUrl": "https://www.redtube.com",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "www.redtube.com",
+    "redtube.com",
+    "*.redtube.com",
+    "*.rdtcdn.com"
+  ]
+}

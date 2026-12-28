@@ -6,6 +6,7 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/playback_preloader.dart';
+import 'package:duanju_app/playback_recovery.dart';
 import 'package:duanju_app/playback_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart';
@@ -167,6 +168,11 @@ class _PendingQueueRepository extends _PlaybackRepository {
     pinStarted.complete();
     await finishPin.future;
   }
+}
+
+class _SilentStandby extends FakePlayer {
+  @override
+  Future<void> play() async {}
 }
 
 class _PendingStandby extends FakePlayer {
@@ -954,6 +960,114 @@ void main() {
     await prepare();
     expect(repository.preloaded, [2, 2]);
     expect(preloader.ready, isTrue);
+  });
+
+  test('recovery reserves one refresh even when alternatives remain', () {
+    final recovery = PlaybackRecovery();
+    const plan = PlaybackPlan(url: 'test', session: 'test-session', routeCount: 10);
+    expect(
+      [for (var i = 0; i < 4; i++) recovery.next(plan)],
+      [
+        PlaybackRecoveryAction.alternative,
+        PlaybackRecoveryAction.alternative,
+        PlaybackRecoveryAction.refresh,
+        PlaybackRecoveryAction.stop,
+      ],
+    );
+  });
+
+  test('a standby stream error leaves the current episode playing', () async {
+    final repository = _PlaybackRepository();
+    final standby = _PendingStandby();
+    final (session, player) = await _open(
+      repository,
+      await openStore(),
+      standby: standby,
+    );
+    await _settle(player);
+    expect(standby.opening.isCompleted, isTrue);
+
+    standby.fail('HTTP 403');
+    standby.finishOpen.complete();
+    await pumpEventQueue();
+    expect(session.standbyIndex, -1);
+    expect(session.player, same(player));
+    expect(player.state.playing, isTrue);
+    expect(repository.released, ['session-2']);
+    await _settle(player);
+    expect(repository.preloaded, [2]);
+
+    player.finish();
+    await pumpEventQueue();
+    expect(session.index, 1);
+    expect(session.player, same(player));
+    expect(repository.resolved.map((r) => r.episode), [1, 2]);
+    expect(repository.fallbacks, 0);
+  });
+
+  test('a completed standby is discarded at switch', () async {
+    final repository = _PlaybackRepository();
+    final standby = FakePlayer();
+    final (session, player) = await _open(
+      repository,
+      await openStore(),
+      standby: standby,
+    );
+    await _settle(player);
+    expect(session.standby, same(standby));
+    standby.finish();
+
+    await session.next();
+    expect(session.player, same(player));
+    expect(repository.resolved.map((r) => r.episode), [1, 2]);
+    expect(repository.released, contains('session-2'));
+  });
+
+  test('only a silent promoted standby refreshes the playback URL', () async {
+    final cases = <
+      String,
+      (_PlaybackRepository, PlaybackSession, FakePlayer, _SilentStandby)
+    >{};
+    for (final mode in ['idle', 'paused', 'progress', 'buffering', 'hidden']) {
+      final repository = _PlaybackRepository();
+      final standby = _SilentStandby();
+      final (session, player) = await _open(
+        repository,
+        await openStore(),
+        standby: standby,
+      );
+      cases[mode] = (repository, session, player, standby);
+    }
+    await Future.wait([
+      for (final (_, _, player, _) in cases.values) _settle(player),
+    ]);
+    for (final entry in cases.entries) {
+      final (_, session, _, standby) = entry.value;
+      await session.next();
+      expect(session.player, same(standby));
+      switch (entry.key) {
+        case 'paused':
+          session.pause();
+        case 'progress':
+          standby.progress(_seconds(1));
+        case 'buffering':
+          standby.buffer(true);
+        case 'hidden':
+          session.setForeground(false);
+      }
+    }
+
+    await Future<void>.delayed(_seconds(6.5));
+    for (final entry in cases.entries) {
+      final (repository, session, _, _) = entry.value;
+      expect(repository.fallbacks, 0, reason: entry.key);
+      expect(
+        repository.resolved.map((r) => r.episode),
+        entry.key == 'idle' ? [1, 2] : [1],
+        reason: entry.key,
+      );
+      expect(session.ready, isTrue, reason: entry.key);
+    }
   });
 
   test('the next episode waits paused in the standby player', () async {

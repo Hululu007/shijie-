@@ -24,6 +24,7 @@ final class LanModuleFile extends LanModulePayload {
 
 const _maxUploadBytes = 8 * 1024 * 1024;
 const _maxUrlLength = 2048;
+const _maxAddressLength = 16 * 1024;
 
 bool isPrivateIpv4(String address) {
   final parts = address.split('.');
@@ -70,7 +71,7 @@ class LanModuleServer {
   final HttpServer _server;
   final String token;
   final List<String> addresses;
-  final Directory _directory;
+  final Directory? _directory;
   final _received = Completer<LanModulePayload>();
   var _closed = false;
 
@@ -86,7 +87,18 @@ class LanModuleServer {
     required Directory cacheDirectory,
     Future<List<String>> Function()? resolveAddresses,
     InternetAddress? bindAddress,
-  }) async {
+  }) => _start(cacheDirectory, resolveAddresses, bindAddress);
+
+  static Future<LanModuleServer> startAddress({
+    Future<List<String>> Function()? resolveAddresses,
+    InternetAddress? bindAddress,
+  }) => _start(null, resolveAddresses, bindAddress);
+
+  static Future<LanModuleServer> _start(
+    Directory? cacheDirectory,
+    Future<List<String>> Function()? resolveAddresses,
+    InternetAddress? bindAddress,
+  ) async {
     final addresses = await (resolveAddresses ?? localLanAddresses)();
     final server = await HttpServer.bind(
       bindAddress ?? InternetAddress.anyIPv4,
@@ -124,7 +136,7 @@ class LanModuleServer {
         await _respond(
           request,
           HttpStatus.ok,
-          _pageHtml(token),
+          _pageHtml(token, allowUpload: _directory != null),
           contentType: ContentType.html,
         );
         return;
@@ -133,8 +145,9 @@ class LanModuleServer {
         await _handleUrl(request);
         return;
       }
-      if (request.method == 'POST' && route == 'upload') {
-        await _handleUpload(request);
+      if (_directory case final directory?
+          when request.method == 'POST' && route == 'upload') {
+        await _handleUpload(request, directory);
         return;
       }
       await _respond(request, HttpStatus.methodNotAllowed, tr('不支持的请求'));
@@ -146,11 +159,9 @@ class LanModuleServer {
   }
 
   Future<void> _handleUrl(HttpRequest request) async {
-    if (_received.isCompleted) {
-      await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
-      return;
-    }
-    final bytes = await _readLimited(request, _maxUrlLength * 4);
+    final addressOnly = _directory == null;
+    final maxLength = addressOnly ? _maxAddressLength : _maxUrlLength;
+    final bytes = await _readLimited(request, maxLength * 4);
     if (bytes == null) {
       await _respond(request, HttpStatus.requestEntityTooLarge, tr('地址过长'));
       return;
@@ -169,24 +180,39 @@ class LanModuleServer {
     final trimmed = raw.trim();
     final parsed = Uri.tryParse(trimmed);
     if (trimmed.isEmpty ||
-        trimmed.length > _maxUrlLength ||
+        trimmed.length > maxLength ||
+        (addressOnly && trimmed.contains(RegExp(r'\s'))) ||
         parsed == null ||
         (parsed.scheme != 'http' && parsed.scheme != 'https') ||
         parsed.host.isEmpty) {
       await _respond(
         request,
         HttpStatus.badRequest,
-        tr('请填写以 http:// 或 https:// 开头的下载地址'),
+        tr(
+          addressOnly
+              ? '请填写以 http:// 或 https:// 开头的地址'
+              : '请填写以 http:// 或 https:// 开头的下载地址',
+        ),
       );
       return;
     }
-    if (!_received.isCompleted) {
-      _received.complete(LanModuleUrl(trimmed));
+    if (_received.isCompleted) {
+      await _respond(
+        request,
+        HttpStatus.conflict,
+        tr(addressOnly ? '已收到地址，请在设备屏幕上确认' : '已收到安装包，请在目标设备确认'),
+      );
+      return;
     }
-    await _respond(request, HttpStatus.ok, tr('已发送下载地址，请在设备屏幕上确认安装'));
+    _received.complete(LanModuleUrl(trimmed));
+    await _respond(
+      request,
+      HttpStatus.ok,
+      tr(addressOnly ? '已发送地址，请在设备屏幕上确认' : '已发送下载地址，请在设备屏幕上确认安装'),
+    );
   }
 
-  Future<void> _handleUpload(HttpRequest request) async {
+  Future<void> _handleUpload(HttpRequest request, Directory directory) async {
     if (_received.isCompleted) {
       await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
       return;
@@ -213,10 +239,10 @@ class LanModuleServer {
       await _respond(request, HttpStatus.badRequest, tr('请选择有效的 .zip 模块安装包'));
       return;
     }
-    if (!await _directory.exists()) {
-      await _directory.create(recursive: true);
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
     }
-    final file = File(path.join(_directory.path, 'module-lan-$token.zip'));
+    final file = File(path.join(directory.path, 'module-lan-$token.zip'));
     await file.writeAsBytes(bytes, flush: true);
     if (!_received.isCompleted) {
       _received.complete(LanModuleFile(file.path));
@@ -243,18 +269,32 @@ class LanModuleServer {
       ..statusCode = status
       ..headers.contentType = contentType ?? ContentType.text
       ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+      ..headers.set('Referrer-Policy', 'no-referrer')
       ..write(body);
     await request.response.close();
   }
 }
 
-String _pageHtml(String token) =>
-    '''<!doctype html>
+String _pageHtml(String token, {required bool allowUpload}) {
+  final title = tr(allowUpload ? '局域网安装模块' : '局域网发送地址');
+  final hint = tr(
+    allowUpload ? '提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。' : '粘贴地址并发送，随后在电视上确认。',
+  );
+  final upload = allowUpload
+      ? '''
+<section class="card">
+<h2>${tr('上传本地安装包')}</h2>
+<input id="file" type="file" accept=".zip,application/zip">
+<button id="sendFile" type="button">${tr('上传 .zip 文件')}</button>
+</section>
+'''
+      : '';
+  return '''<!doctype html>
 <html lang="${englishActive ? 'en' : 'zh-CN'}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${tr('局域网安装模块')}</title>
+<title>$title</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:24px 16px;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f7;color:#1d1d1f}
@@ -272,18 +312,14 @@ button:disabled{opacity:.5;cursor:default}
 </head>
 <body>
 <main>
-<h1>${tr('局域网安装模块')}</h1>
-<p class="hint">${tr('提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。')}</p>
+<h1>$title</h1>
+<p class="hint">$hint</p>
 <section class="card">
-<h2>${tr('发送下载地址')}</h2>
-<input id="url" type="url" placeholder="https://…/module.zip" autocomplete="off">
+<h2>${tr(allowUpload ? '发送下载地址' : '发送地址')}</h2>
+<input id="url" type="url" placeholder="${allowUpload ? 'https://…/module.zip' : 'https://…'}" autocomplete="off">
 <button id="sendUrl" type="button">${tr('发送地址')}</button>
 </section>
-<section class="card">
-<h2>${tr('上传本地安装包')}</h2>
-<input id="file" type="file" accept=".zip,application/zip">
-<button id="sendFile" type="button">${tr('上传 .zip 文件')}</button>
-</section>
+$upload
 <div id="msg" role="status"></div>
 </main>
 <script>
@@ -297,11 +333,11 @@ function setMsg(text, err) {
 }
 function lock(on) {
   urlBtn.disabled = on;
-  fileBtn.disabled = on;
+  if (fileBtn) fileBtn.disabled = on;
 }
 urlBtn.onclick = async () => {
   const value = document.getElementById('url').value.trim();
-  if (!value) return setMsg(${jsonEncode(tr('请先输入下载地址'))}, true);
+  if (!value) return setMsg(${jsonEncode(tr(allowUpload ? '请先输入下载地址' : '请先填写地址'))}, true);
   lock(true);
   setMsg(${jsonEncode(tr('正在发送…'))}, false);
   try {
@@ -314,7 +350,7 @@ urlBtn.onclick = async () => {
     lock(false);
   }
 };
-fileBtn.onclick = async () => {
+fileBtn?.addEventListener('click', async () => {
   const file = document.getElementById('file').files[0];
   if (!file) return setMsg(${jsonEncode(tr('请先选择 .zip 文件'))}, true);
   if (file.size > 8 * 1024 * 1024) return setMsg(${jsonEncode(tr('文件超过 8 MB'))}, true);
@@ -329,8 +365,9 @@ fileBtn.onclick = async () => {
     setMsg(${jsonEncode(tr('上传失败，请确认与目标设备在同一局域网'))}, true);
     lock(false);
   }
-};
+});
 </script>
 </body>
 </html>
 ''';
+}

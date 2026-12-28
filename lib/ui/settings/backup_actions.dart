@@ -121,13 +121,18 @@ Future<String?> restoreBackupFile(
   final data = store.validateBackup(content);
   if (!context.mounted) return null;
   final modules = (data['modules'] as List?)?.length ?? 0;
+  final profiles = (data['profiles'] as List).length;
   final accepted = await _confirm(
     context,
     title: tr('恢复备份？'),
     message: [
-      '包含 ${(data['profiles'] as List).length} 个用户${modules > 0 ? '、$modules 个模块' : ''}。',
-      '设置项将被备份覆盖；追剧、观看记录、收藏与分组与本机合并，本机独有内容保留；已下载视频保留。',
-      '恢复后使用备份内的管理员密码登录${modules > 0 ? '，并可选择安装本机缺少的模块' : ''}。',
+      modules > 0
+          ? tr('包含 {0} 个用户、{1} 个模块。', [profiles, modules])
+          : tr('包含 {0} 个用户。', [profiles]),
+      tr('设置项将被备份覆盖；追剧、观看记录、收藏与分组与本机合并，本机独有内容保留；已下载视频保留。'),
+      modules > 0
+          ? tr('恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。')
+          : tr('恢复后使用备份内的管理员密码登录。'),
     ].join(),
     action: tr('恢复'),
   );

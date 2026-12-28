@@ -195,9 +195,13 @@ func (engine *nativeEngine) loadLiveImage(ctx context.Context, source, kind, add
 	if transform == nil {
 		return map[string]string{}, nil
 	}
+	imageURL, headers := parseNativeCoverAddress(address)
+	if imageURL == nil {
+		return nil, errors.New("海报地址无效")
+	}
 	path, err := engine.covers.loadImage(ctx, coverFetchRequest{
-		source: source, address: address, kind: kind,
-		referer: nativeCoverReferer(engine.downloader, source, address), transform: transform,
+		source: source, address: imageURL, kind: kind,
+		referer: nativeCoverReferer(engine.downloader, source, imageURL.String()), headers: headers, transform: transform,
 	}, false)
 	if err != nil {
 		return nil, err

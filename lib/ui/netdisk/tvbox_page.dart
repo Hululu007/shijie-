@@ -8,6 +8,8 @@ import '../../models.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../explore/source_picker.dart' show ModuleHealthIndicator;
+import '../modules/lan_transfer_dialog.dart';
+import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
 import '../widgets/search_field.dart';
 
@@ -117,6 +119,7 @@ class _TvboxPageState extends State<TvboxPage> {
   }
 
   Future<void> _addSubscription() async {
+    final television = AppScope.of(context).television;
     final url = TextEditingController();
     final name = TextEditingController();
     final result = await showDialog<String>(
@@ -126,9 +129,9 @@ class _TvboxPageState extends State<TvboxPage> {
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(
+            FormTextField(
               controller: name,
-              autofocus: true,
+              autofocus: !television,
               decoration: const InputDecoration(
                 labelText: '订阅名（选填，自动成为站源分组名）',
                 border: OutlineInputBorder(),
@@ -136,9 +139,9 @@ class _TvboxPageState extends State<TvboxPage> {
               ),
             ),
             const SizedBox(height: 12),
-            TextField(
+            FormTextField(
               controller: url,
-              keyboardType: TextInputType.url,
+              url: true,
               decoration: const InputDecoration(
                 hintText: '订阅 JSON 地址 (http/https)',
                 border: OutlineInputBorder(),
@@ -149,6 +152,20 @@ class _TvboxPageState extends State<TvboxPage> {
           ],
         ),
         actions: [
+          if (television)
+            TextButton.icon(
+              autofocus: true,
+              onPressed: () async {
+                final address = await showLanAddressDialog(dialog);
+                if (address != null &&
+                    dialog.mounted &&
+                    ModalRoute.of(dialog)?.isCurrent == true) {
+                  url.text = address;
+                }
+              },
+              icon: const Icon(Icons.qr_code_rounded),
+              label: const Text('扫码输入'),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(dialog),
             child: const Text('取消'),
@@ -163,7 +180,7 @@ class _TvboxPageState extends State<TvboxPage> {
     final nameText = name.text.trim();
     url.dispose();
     name.dispose();
-    if (result == null || !mounted) return;
+    if (result == null || !mounted || !_canManage) return;
     if (result.isEmpty) {
       ScaffoldMessenger.of(
         context,

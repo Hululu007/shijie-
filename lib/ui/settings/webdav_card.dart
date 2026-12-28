@@ -15,10 +15,16 @@ import 'settings_sections.dart';
 import 'webdav_view.dart';
 
 class WebDavCard extends StatelessWidget {
-  const WebDavCard({super.key, required this.store, required this.open});
+  const WebDavCard({
+    super.key,
+    required this.store,
+    required this.open,
+    this.targetKeys = const {},
+  });
 
   final LocalStore store;
   final void Function(String title, WidgetBuilder body) open;
+  final Map<String, GlobalKey> targetKeys;
 
   Future<void> _openEditor(
     BuildContext context,
@@ -192,6 +198,7 @@ class WebDavCard extends StatelessWidget {
         return SettingsCard(
           children: [
             SettingsTile(
+              key: targetKeys['backup.webdav'],
               title: tr('WebDAV 云同步'),
               subtitle: !admin
                   ? adminOnly
@@ -216,8 +223,10 @@ class WebDavCard extends StatelessWidget {
                     : adminOnly,
                 value: controller.config.autoSync,
                 onChanged: admin
-                    ? (value) =>
-                          saveSetting(context, () => controller.setAutoSync(value))
+                    ? (value) => saveSetting(
+                        context,
+                        () => controller.setAutoSync(value),
+                      )
                     : null,
               ),
               SettingsTile(
@@ -240,25 +249,16 @@ class WebDavCard extends StatelessWidget {
                   final choice = await showOptionDialog<String>(
                     context,
                     title: tr('选择覆盖方向'),
-                    options: {
-                      'push': tr('用本机覆盖云端'),
-                      'pull': tr('用云端覆盖本机'),
-                    },
+                    options: {'push': tr('用本机覆盖云端'), 'pull': tr('用云端覆盖本机')},
                     selected: null,
                   );
                   if (choice == null || !context.mounted) return;
-                  await _overwrite(
-                    context,
-                    controller,
-                    push: choice == 'push',
-                  );
+                  await _overwrite(context, controller, push: choice == 'push');
                 },
               ),
               SettingsTile(
                 title: tr('完整备份与恢复'),
-                subtitle: admin
-                    ? tr('手动上传或恢复所有用户、设置与记录')
-                    : adminOnly,
+                subtitle: admin ? tr('手动上传或恢复所有用户、设置与记录') : adminOnly,
                 enabled: admin && !busy,
                 onTap: () => open(
                   tr('WebDAV 完整备份与恢复'),
@@ -427,9 +427,9 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
                 tr(
                   'WebDAV 同步当前用户的追剧、历史、搜索与直播收藏、历史、导入频道；密码仅存本机。旧版无法读取压缩文件，请先将所有设备升级到新版。',
                 ),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
               ),
               if (_status case final message?)
                 Text(

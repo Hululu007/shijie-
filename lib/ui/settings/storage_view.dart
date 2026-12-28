@@ -23,8 +23,13 @@ String storageSize(int bytes) {
 }
 
 class StorageView extends StatefulWidget {
-  const StorageView({super.key, required this.store});
+  const StorageView({
+    super.key,
+    required this.store,
+    this.targetKeys = const {},
+  });
   final LocalStore store;
+  final Map<String, GlobalKey> targetKeys;
 
   @override
   State<StorageView> createState() => _StorageViewState();
@@ -181,7 +186,11 @@ class _StorageViewState extends State<StorageView> {
             child: _body(context),
           ),
         ),
-      DataCard(store: widget.store, onCleared: _refresh),
+      DataCard(
+        store: widget.store,
+        onCleared: _refresh,
+        targetKeys: widget.targetKeys,
+      ),
     ],
   );
 
@@ -235,6 +244,7 @@ class _StorageViewState extends State<StorageView> {
             ),
             const PanelDivider(),
             SettingsTile(
+              key: widget.targetKeys['storage.directory'],
               title: tr('当前下载目录'),
               subtitle: directory,
               trailing: FocusRing(

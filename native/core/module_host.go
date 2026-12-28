@@ -126,7 +126,8 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 			}
 			return p.storeCache(key, text, time.Duration(ttl)*time.Millisecond)
 		},
-		"preserveIntegers": preserveIntegers,
+		"preserveIntegers":    preserveIntegers,
+		"extractVideoSources": extractModuleVideoSources,
 		"resolveUrl": func(base, ref string) (string, error) {
 			baseURL, err := url.Parse(base)
 			if err != nil {

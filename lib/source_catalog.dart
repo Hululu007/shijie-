@@ -6,7 +6,7 @@ import 'models.dart';
 import 'ranking_models.dart';
 
 bool matchesDramaTag(Drama drama, String tag) {
-  final key = normalizedSearchText(tag);
+  final key = normalizedTagText(tag);
   if (key.isEmpty) return false;
   return _matchesTagKey(drama, key);
 }
@@ -14,11 +14,11 @@ bool matchesDramaTag(Drama drama, String tag) {
 bool _matchesTagKey(Drama drama, String key) {
   var hasTags = false;
   for (final tag in drama.tags) {
-    final value = normalizedSearchText(tag);
+    final value = normalizedTagText(tag);
     if (value == key) return true;
     if (value.isNotEmpty) hasTags = true;
   }
-  return !hasTags && normalizedSearchText(drama.category) == key;
+  return !hasTags && normalizedTagText(drama.category) == key;
 }
 
 class SourceCatalog {
@@ -196,11 +196,12 @@ class SourceCatalog {
 
   Future<CatalogPage> searchTag(
     String tag, {
+    Drama? seed,
     int page = 1,
     bool Function()? isCurrent,
   }) async {
     final query = tag.trim();
-    final key = normalizedSearchText(query);
+    final key = normalizedTagText(query);
     bool stale() => isCurrent?.call() == false;
     if (key.isEmpty || stale()) return CatalogPage(const [], page: page);
     if (page == 1 || !_tagCategories.containsKey(key)) {
@@ -212,7 +213,7 @@ class SourceCatalog {
               (option) =>
                   !option.local &&
                   option.id.startsWith(topicPrefix) &&
-                  normalizedSearchText(option.name) == key,
+                  normalizedTagText(option.name) == key,
             )
             .firstOrNull;
       } catch (_) {}
@@ -221,12 +222,34 @@ class SourceCatalog {
     }
     final topic = _tagCategories[key];
     tagSearchLimited = topic == null;
+    final detail =
+        seed != null && seed.source == source.id && _matchesTagKey(seed, key)
+        ? seed
+        : null;
     List<Drama> matching() => [
+      ?detail,
       for (final drama in _library.values)
-        if (_matchesTagKey(drama, key)) drama,
+        if (drama.id != detail?.id && _matchesTagKey(drama, key)) drama,
     ];
     try {
-      if (topic != null) return await fetch(topic, page: page);
+      if (topic != null) {
+        final result = await fetch(topic, page: page);
+        if (stale()) return CatalogPage(const [], page: page);
+        if (detail == null || (page != 1 && !result.cumulative)) return result;
+        return CatalogPage(
+          [
+            detail,
+            for (final drama in result.items)
+              if (drama.id != detail.id) drama,
+          ],
+          cumulative: result.cumulative,
+          hasMore: result.hasMore,
+          warning: result.warning,
+          page: result.page,
+          fresh: result.fresh,
+          pagination: result.pagination,
+        );
+      }
       if (page == 1) await _rememberCached();
       if (stale()) return CatalogPage(const [], page: page);
       final result = await search(query, page: page);
@@ -243,6 +266,7 @@ class SourceCatalog {
     } catch (_) {
       if (stale() || topic != null && page > 1) rethrow;
       if (topic != null) await _rememberCached();
+      if (stale()) return CatalogPage(const [], page: page);
       final items = matching();
       if (items.isEmpty) rethrow;
       return CatalogPage(
@@ -256,7 +280,7 @@ class SourceCatalog {
 
   Future<void> _rememberCached() async {
     try {
-      remember((await repository.cached(source.id)).items);
+      remember((await repository.cachedForTagSearch(source.id)).items);
     } catch (_) {}
   }
 

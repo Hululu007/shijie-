@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"duanjuapp/native/core/tvbox"
@@ -74,6 +75,40 @@ func TestTVBoxProviderCatalogSearchAndDetail(t *testing.T) {
 	}
 	if _, shareURL, ok := decodeNetdiskVideoRef(chapters[1].VideoURL); !ok || shareURL != "https://pan.quark.cn/s/abc123" {
 		t.Fatalf("expected netdisk ref for chapter 1, got %q", chapters[1].VideoURL)
+	}
+}
+
+func TestTVBoxAPISiteExcludesCategories(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("ac") == "list" {
+			_, _ = w.Write([]byte(`{"class":[{"type_id":"1","type_name":"排除"},{"type_id":2,"type_name":"保留"}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"pagecount":2,"list":[{"vod_id":1,"type_id":1},{"vod_id":2,"type_id":"2"},{"vod_id":3,"type_id":3,"type_id_1":"1"}]}`))
+	}))
+	defer srv.Close()
+
+	config, err := tvbox.ParseConfig([]byte(`{"api_site":[{"api":` + strconv.Quote(srv.URL) + `,"paichu":[1]}]}`))
+	if err != nil || len(config.Sites) != 1 {
+		t.Fatalf("config = %+v, err = %v", config, err)
+	}
+	p := &tvboxProvider{id: "api_site_test", site: config.Sites[0]}
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 2 || categories[1].ID != "2" {
+		t.Fatalf("categories = %v, err = %v", categories, err)
+	}
+	items, more, err := p.CatalogPage(ctx, 1, "")
+	if err != nil || !more || len(items) != 1 || items[0].SourceID != "2" {
+		t.Fatalf("catalog = %v, more = %v, err = %v", items, more, err)
+	}
+	items, more, err = p.CatalogPage(ctx, 1, "1")
+	if err != nil || more || len(items) != 0 {
+		t.Fatalf("excluded category catalog = %v, more = %v, err = %v", items, more, err)
+	}
+	items, more, err = p.Search(ctx, 1, "测试")
+	if err != nil || !more || len(items) != 1 || items[0].SourceID != "2" {
+		t.Fatalf("search = %v, more = %v, err = %v", items, more, err)
 	}
 }
 

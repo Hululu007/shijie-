@@ -662,7 +662,9 @@ class ModuleHealthIndicator extends StatelessWidget {
     final status = health;
     final color = switch (status) {
       null => colors.outline,
-      ModuleHealth(ok: true, latencyMs: <= 2000) => Colors.green,
+      ModuleHealth(ok: true, playbackChecked: true, latencyMs: <= 2000) =>
+        Colors.green,
+      ModuleHealth(ok: false, playbackChecked: true) => colors.error,
       ModuleHealth(ok: false, inconclusive: false, failures: >= 2) =>
         colors.error,
       _ => Colors.orange,
@@ -737,6 +739,7 @@ class _HealthDialogState extends State<_HealthDialog> {
       content: Text(
         [
           health?.label ?? '暂无探测结果',
+          if (health != null && !health.playbackChecked) '尚未检测播放链接',
           if (health?.checkedAt case final time?)
             '检测于 ${MaterialLocalizations.of(context).formatCompactDate(time)} ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(time))}',
           if (health != null && health.statusCode > 0)

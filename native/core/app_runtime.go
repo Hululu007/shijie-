@@ -112,6 +112,7 @@ type nativeInput struct {
 	Page            int      `json:"page"`
 	Query           string   `json:"query"`
 	Category        string   `json:"category"`
+	AllCategories   bool     `json:"allCategories"`
 	Cursor          string   `json:"cursor"`
 	Room            string   `json:"room"`
 	PageSize        int      `json:"pageSize"`
@@ -186,8 +187,9 @@ type nativeEngine struct {
 	settingsMu            sync.Mutex
 	settings              nativeResourceSettings
 	readMu                sync.Mutex
-	reads                 map[string]nativeReadRequest
+	reads                 map[string]*nativeReadRequest
 	readCount             int
+	readQueue             []*nativeReadRequest
 	work                  map[string]bool
 	downloads             *nativeDownloads
 	downloader            *Downloader
@@ -691,7 +693,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		if !ValidNativeCategory(canonicalProviderSource(input.Source), input.Category) {
 			return nil, errors.New("内容分类无效")
 		}
-		return engine.nativeCached(nativeCatalogKey(input.Source, input.Category)), nil
+		key := nativeCatalogKey(input.Source, input.Category)
+		return engine.readCatalogCache(key, input.AllCategories && input.Category == ""), nil
 	case "categories":
 		items, err := engine.nativeCategories(ctx, input.Source, input.Force)
 		return map[string]any{"items": items}, err
@@ -718,7 +721,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "moduleHealth":
 		return map[string]any{"items": engine.health.snapshot(engine.directory, input.AllowedSources)}, nil
 	case "probeModule":
-		return engine.probeModule(ctx, input.Source, true)
+		return engine.probeModule(ctx, input.Source)
 	case "probeModules":
 		engine.probeModules(input.AllowedSources)
 		return map[string]bool{"ok": true}, nil

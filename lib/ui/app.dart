@@ -25,6 +25,7 @@ import 'theme/motion.dart';
 import 'theme/system_color.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
+import 'widgets/frame_refresh.dart';
 
 class DuanjuApp extends StatefulWidget {
   const DuanjuApp({
@@ -481,7 +482,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                           policy: ReadingOrderTraversalPolicy(
                             requestFocusCallback: revealFocus,
                           ),
-                          child: child!,
+                          child: FrameRefresh(
+                            enabled: store?.frameKeepAlive ?? false,
+                            child: child!,
+                          ),
                         ),
                       ),
                     );

@@ -293,6 +293,7 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 		return response, err
 	}
 	credentials, _ := request.Context().Value(MediaCredentialsKey{}).(*MediaCredentials)
+	cover, _ := request.Context().Value(coverBrowserRequestKey{}).(coverBrowserRequest)
 	preserveHeaders := manifestHost || credentials != nil
 	if requiresPublicNetworkOnly(request.Context()) {
 		if _, hostErr := normalizeDynamicHost(request.URL.Hostname()); hostErr != nil {
@@ -309,6 +310,9 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 		upstream.Header.Del("Connection")
 	} else {
 		upstream.Header = huangguoBrowserHeaders(request)
+		if cover.userAgent != "" && sameCoverOrigin(cover.address, request.URL) {
+			upstream.Header["user-agent"] = []string{cover.userAgent}
+		}
 	}
 	upstream.Host = request.Host
 	upstream.ContentLength = request.ContentLength
@@ -321,7 +325,7 @@ func (transport *huangguoBrowserTransport) RoundTrip(request *http.Request) (*ht
 			transport.ech.clearPreferred(request.URL.Hostname())
 		}
 	}
-	client, err := transport.client(request, preserveHeaders || moduleSessionFromContext(request.Context()) != nil)
+	client, err := transport.client(request, preserveHeaders || cover.hasCookie || moduleSessionFromContext(request.Context()) != nil)
 	if err != nil {
 		return nil, fmt.Errorf("浏览器指纹客户端初始化失败：%w", PublicError(err))
 	}

@@ -41,6 +41,7 @@ const _layoutChoiceGrid = ChoiceGrid(
   wideWidth: 400,
   televisionWidth: 420,
 );
+const _autoTitleLinesChoice = -1;
 
 class ExplorePage extends StatefulWidget {
   const ExplorePage({super.key, required this.store});
@@ -574,23 +575,26 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   Widget _status(DramaFeed feed, double inset) {
+    if (feed.loadingMore) {
+      return StatusView.loading(title: tr('正在加载'));
+    }
     if (feed.loading) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
       final store = widget.store;
-      final layout = store.exploreLayout(_explore?.source?.id ?? '');
+      final source = _explore?.source?.id ?? '';
+      final layout = store.exploreLayout(source);
       final wideCovers = layout == ExploreLayout.wideGrid;
       final grid = layout == ExploreLayout.grid || wideCovers;
-      final waterfall = layout == ExploreLayout.waterfall;
+      final hasTitleOptions = grid || layout == ExploreLayout.waterfall;
       return DramaGridSkeleton(
         key: const ValueKey('loading'),
         padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 12, inset, 0),
         showSubtitle:
-            !(grid || waterfall) ||
-            !store.hideExploreGridSubtitle(_explore?.source?.id ?? ''),
+            !hasTitleOptions || !store.hideExploreGridSubtitle(source),
         columns: grid ? store.exploreLayoutColumns(layout) : 0,
         wideCovers: wideCovers,
-        titleLines: grid
-            ? _gridTitleLines(_explore?.source?.id ?? '', layout)
+        titleLines: hasTitleOptions
+            ? store.exploreTitleLines(source, layout) ?? 1
             : 1,
       );
     }
@@ -624,10 +628,10 @@ class ExplorePageState extends State<ExplorePage> {
     return StatusView(
       key: const ValueKey('empty'),
       title: tr('这里还没有剧'),
-      message: tr('换一个分类看看'),
+      message: tr(feed.canLoadMore ? '本页没有可显示的剧集' : '换一个分类看看'),
       icon: Icons.inbox_outlined,
-      action: tr('刷新'),
-      onAction: () => feed.reload(force: true),
+      action: tr(feed.canLoadMore ? '加载更多' : '刷新'),
+      onAction: feed.canLoadMore ? feed.loadMore : () => feed.reload(force: true),
     );
   }
 
@@ -717,13 +721,8 @@ class ExplorePageState extends State<ExplorePage> {
   String _columnLabel(int value) =>
       value == 0 ? tr('自动') : tr('{0} 列', [value]);
 
-  String _titleLinesLabel(int value) =>
-      value == 0 ? tr('自动') : tr('{0}行', [value]);
-
-  int _gridTitleLines(String source, ExploreLayout layout) {
-    final lines = widget.store.exploreTitleLines(source, layout);
-    return lines > 0 ? lines : 1;
-  }
+  String _titleLinesLabel(int? value) =>
+      value == null ? tr('自动') : tr('{0}行', [value]);
 
   /// 「自动」时按当前列表的标题长度推断行数，最多 3 行。
   int _autoGridTitleLines(
@@ -764,15 +763,14 @@ class ExplorePageState extends State<ExplorePage> {
       _explore?.source?.id ?? '',
       layout,
     );
-    return configured > 0
-        ? configured
-        : _autoGridTitleLines(
-            context,
-            items,
-            width,
-            layout,
-            widget.store.exploreLayoutColumns(layout),
-          );
+    return configured ??
+        _autoGridTitleLines(
+          context,
+          items,
+          width,
+          layout,
+          widget.store.exploreLayoutColumns(layout),
+        );
   }
 
   Future<void> _pickTitleLines(
@@ -787,14 +785,17 @@ class ExplorePageState extends State<ExplorePage> {
       context: context,
       title: tr('{0}标题行数', [tr(layout.label)]),
       options: [
-        ChoiceOption(0, _titleLinesLabel(0)),
+        ChoiceOption(_autoTitleLinesChoice, _titleLinesLabel(null)),
+        ChoiceOption(0, tr('0行 · 隐藏')),
         for (var n = 1; n <= 3; n++) ChoiceOption(n, _titleLinesLabel(n)),
       ],
-      selected: current,
+      selected: current ?? _autoTitleLinesChoice,
       grid: ChoiceGrid.sources,
     );
-    if (picked == null || picked == current || !mounted) return;
-    await store.setExploreTitleLines(source, layout, picked);
+    if (picked == null || !mounted) return;
+    final lines = picked == _autoTitleLinesChoice ? null : picked;
+    if (lines == current) return;
+    await store.setExploreTitleLines(source, layout, lines);
     if (mounted) setState(() {});
   }
 
@@ -1338,7 +1339,7 @@ class _ExploreViewport {
   double width = 0;
   int columns = 0;
   bool subtitle = true;
-  int titleLines = 0;
+  int? titleLines;
   ExploreLayout layout = ExploreLayout.grid;
   SliverGridDelegateWithFixedCrossAxisCount? grid;
 

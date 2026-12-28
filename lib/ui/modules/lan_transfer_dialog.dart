@@ -15,8 +15,18 @@ Future<LanModulePayload?> showLanTransferDialog(BuildContext context) =>
       builder: (_) => const _LanTransferDialog(),
     );
 
+Future<String?> showLanAddressDialog(BuildContext context) async {
+  final payload = await showDialog<LanModulePayload>(
+    context: context,
+    builder: (_) => const _LanTransferDialog(addressOnly: true),
+  );
+  return payload is LanModuleUrl ? payload.url : null;
+}
+
 class _LanTransferDialog extends StatefulWidget {
-  const _LanTransferDialog();
+  const _LanTransferDialog({this.addressOnly = false});
+
+  final bool addressOnly;
 
   @override
   State<_LanTransferDialog> createState() => _LanTransferDialogState();
@@ -35,8 +45,11 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
 
   Future<void> _start() async {
     try {
-      final cache = await getApplicationCacheDirectory();
-      final server = await LanModuleServer.start(cacheDirectory: cache);
+      final server = widget.addressOnly
+          ? await LanModuleServer.startAddress()
+          : await LanModuleServer.start(
+              cacheDirectory: await getApplicationCacheDirectory(),
+            );
       if (!mounted) {
         await server.close();
         return;
@@ -44,7 +57,9 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
       setState(() => _server = server);
       unawaited(
         server.received.then((payload) {
-          if (mounted) Navigator.pop(context, payload);
+          if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+            Navigator.pop(context, payload);
+          }
         }),
       );
     } catch (failure) {
@@ -100,7 +115,13 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送模块下载地址或上传本地 .zip 安装包。')),
+          Text(
+            tr(
+              widget.addressOnly
+                  ? '用同一局域网下的手机扫码，或在浏览器打开下方地址，粘贴后发送。'
+                  : '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送模块下载地址或上传本地 .zip 安装包。',
+            ),
+          ),
           SelectableText(
             currentUrl,
             style: theme.textTheme.bodyMedium?.copyWith(
@@ -109,7 +130,11 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
             ),
           ),
           Text(
-            tr('传输完成后会在此界面弹出确认，关闭窗口将停止接收。'),
+            tr(
+              widget.addressOnly
+                  ? '收到后将回填地址，关闭窗口将停止接收。'
+                  : '传输完成后会在此界面弹出确认，关闭窗口将停止接收。',
+            ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: colors.onSurfaceVariant,
             ),
@@ -138,7 +163,7 @@ class _LanTransferDialogState extends State<_LanTransferDialog> {
     }
 
     return AlertDialog(
-      title: Text(tr('局域网传输安装')),
+      title: Text(tr(widget.addressOnly ? '扫码输入地址' : '局域网传输安装')),
       content: body,
       actions: [
         if (urls.length > 1)

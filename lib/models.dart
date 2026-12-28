@@ -355,14 +355,7 @@ class Drama {
       sourceId: fresh.sourceId.isEmpty ? sourceId : fresh.sourceId,
       title: fresh.title.isEmpty || fresh.title == '短剧' ? title : fresh.title,
       description: fresh.description.isEmpty ? description : fresh.description,
-      cover:
-          fresh.cover.isEmpty ||
-              _sameImage(cover, fresh.cover) ||
-              preserveCover &&
-                  (_isPosterCandidate(cover) ||
-                      !_isPosterCandidate(fresh.cover))
-          ? cover
-          : fresh.cover,
+      cover: _mergeCover(cover, fresh.cover, preserveCover: preserveCover),
       episodes: fresh.episodes > 0 ? fresh.episodes : episodes,
       category:
           fresh.category.isEmpty ||
@@ -387,8 +380,37 @@ class Drama {
   }
 }
 
+final _coverHeaderSuffix = RegExp(
+  r'@(Referer|User-Agent|Cookie|Origin)=',
+  caseSensitive: false,
+);
+
+String _coverAddress(String value) {
+  final suffix = _coverHeaderSuffix.firstMatch(value);
+  return suffix == null ? value : value.substring(0, suffix.start);
+}
+
+String _mergeCover(
+  String current,
+  String fresh, {
+  required bool preserveCover,
+}) {
+  final freshAddress = _coverAddress(fresh);
+  if (freshAddress != fresh &&
+      (!preserveCover || freshAddress == _coverAddress(current))) {
+    return fresh;
+  }
+  if (fresh.isEmpty ||
+      _sameImage(current, fresh) ||
+      preserveCover &&
+          (_isPosterCandidate(current) || !_isPosterCandidate(fresh))) {
+    return current;
+  }
+  return fresh;
+}
+
 bool _isPosterCandidate(String value) {
-  final uri = Uri.tryParse(value.trim());
+  final uri = Uri.tryParse(_coverAddress(value).trim());
   return uri != null &&
       (uri.scheme == 'http' || uri.scheme == 'https') &&
       uri.host.isNotEmpty &&
@@ -398,8 +420,8 @@ bool _isPosterCandidate(String value) {
 
 bool _sameImage(String a, String b) {
   if (a.isEmpty) return false;
-  final left = Uri.tryParse(a);
-  final right = Uri.tryParse(b);
+  final left = Uri.tryParse(_coverAddress(a));
+  final right = Uri.tryParse(_coverAddress(b));
   return left != null &&
       right != null &&
       left.hasAuthority &&

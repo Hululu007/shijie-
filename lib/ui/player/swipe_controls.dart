@@ -43,7 +43,16 @@ class _SwipeControlsState extends State<SwipeControls> {
   double _pending = 0;
   double? _episodeOffset;
   Size? _lastSize;
+  Timer? _levelWriteTimer;
+  _Level? _pendingLevel;
+  double? _pendingLevelValue;
   PlaybackSession get _session => widget.session;
+
+  @override
+  void dispose() {
+    _levelWriteTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(SwipeControls oldWidget) {
@@ -146,16 +155,35 @@ class _SwipeControlsState extends State<SwipeControls> {
 
   void _apply(double value) {
     final next = value.clamp(0.0, 1.0);
+    final level = _level;
+    if (level == null) return;
     setState(() => _value = next);
-    unawaited(
-      _level == _Level.brightness
-          ? AppDevice.setBrightness(next)
-          : AppDevice.setVolume(next),
-    );
+    _pendingLevel = level;
+    _pendingLevelValue = next;
+    _levelWriteTimer ??= Timer(const Duration(milliseconds: 16), () {
+      _levelWriteTimer = null;
+      _flushLevelWrite();
+    });
   }
 
   void _levelEnd() {
+    _levelWriteTimer?.cancel();
+    _levelWriteTimer = null;
+    _flushLevelWrite();
     if (_level != null) setState(() => _level = null);
+  }
+
+  void _flushLevelWrite() {
+    final level = _pendingLevel;
+    final value = _pendingLevelValue;
+    _pendingLevel = null;
+    _pendingLevelValue = null;
+    if (level == null || value == null) return;
+    unawaited(
+      level == _Level.brightness
+          ? AppDevice.setBrightness(value)
+          : AppDevice.setVolume(value),
+    );
   }
 
   int get _episodeStep {

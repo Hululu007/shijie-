@@ -160,7 +160,6 @@ class _SearchPageState extends State<SearchPage> {
     _ready = true;
     _repository = AppScope.of(context).repository;
     _catalog = SourceCatalog(_repository, _source);
-    if (widget.seed case final seed?) _catalog.remember([seed]);
     if (widget.startLocal || !widget.store.canBrowse) {
       unawaited(_setLocalMode());
     } else if (_tag.isNotEmpty || widget.query.trim().isNotEmpty) {
@@ -248,6 +247,7 @@ class _SearchPageState extends State<SearchPage> {
           ? catalog.search(query, page: page, category: category)
           : catalog.searchTag(
               tag,
+              seed: widget.seed,
               page: page,
               isCurrent: () =>
                   mounted && _results == results && widget.store.canBrowse,

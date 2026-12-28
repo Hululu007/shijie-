@@ -121,21 +121,35 @@ class SystemProxyMonitor with WidgetsBindingObserver {
   }) : _readProxy = readProxy ?? _defaultReadProxy;
 
   static const _defaultInterval = Duration(seconds: 60);
+  static const _initialWait = Duration(seconds: 1);
+  static const _readTimeout = Duration(seconds: 3);
+  static const _changes = MethodChannel('duanju/system_proxy');
   final Future<void> Function(Map<String, dynamic>) update;
   final Duration interval;
   final Future<Map<String, dynamic>?> Function() _readProxy;
   static SystemProxyMonitor? _current;
   Timer? _timer;
   bool _reading = false;
+  bool _pending = false;
 
   static Future<Map<String, dynamic>?> _defaultReadProxy() =>
       const MethodChannel(
         'duanju/device',
       ).invokeMapMethod<String, dynamic>('systemProxy');
 
-  static void start(Future<void> Function(Map<String, dynamic>) update) {
+  static Future<void> start(
+    Future<void> Function(Map<String, dynamic>) update,
+  ) async {
     if (!Platform.isAndroid && !Platform.isIOS && !Platform.isMacOS) return;
-    _start(update);
+    final monitor = _start(update);
+    if (Platform.isAndroid) {
+      _changes.setMethodCallHandler((call) async {
+        if (call.method == 'changed') await monitor.refresh();
+      });
+      await monitor.refresh().timeout(_initialWait, onTimeout: () {});
+    } else {
+      unawaited(monitor.refresh());
+    }
   }
 
   @visibleForTesting
@@ -143,7 +157,11 @@ class SystemProxyMonitor with WidgetsBindingObserver {
     Future<void> Function(Map<String, dynamic>) update, {
     Duration interval = _defaultInterval,
     Future<Map<String, dynamic>?> Function()? readProxy,
-  }) => _start(update, interval: interval, readProxy: readProxy);
+  }) {
+    final monitor = _start(update, interval: interval, readProxy: readProxy);
+    unawaited(monitor.refresh());
+    return monitor;
+  }
 
   static SystemProxyMonitor _start(
     Future<void> Function(Map<String, dynamic>) update, {
@@ -162,7 +180,6 @@ class SystemProxyMonitor with WidgetsBindingObserver {
     if (state == null || state == AppLifecycleState.resumed) {
       monitor._startTimer();
     }
-    unawaited(monitor.refresh());
     return monitor;
   }
 
@@ -170,6 +187,7 @@ class SystemProxyMonitor with WidgetsBindingObserver {
     final current = _current;
     if (current == null) return;
     _current = null;
+    if (Platform.isAndroid) _changes.setMethodCallHandler(null);
     current._stopTimer();
     WidgetsBinding.instance.removeObserver(current);
   }
@@ -187,12 +205,21 @@ class SystemProxyMonitor with WidgetsBindingObserver {
   }
 
   Future<void> refresh() async {
-    if (_reading) return;
+    if (_current != this) return;
+    if (_reading) {
+      _pending = true;
+      return;
+    }
     _reading = true;
     try {
-      final result = await _readProxy();
-      if (result != null) await update(result);
-    } catch (_) {
+      do {
+        _pending = false;
+        try {
+          final result = await _readProxy().timeout(_readTimeout);
+          if (_current != this) return;
+          if (!_pending && result != null) await update(result);
+        } catch (_) {}
+      } while (_pending && _current == this);
     } finally {
       _reading = false;
     }

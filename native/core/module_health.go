@@ -16,24 +16,26 @@ import (
 )
 
 type moduleHealth struct {
-	Source           string     `json:"source"`
-	CheckedAt        time.Time  `json:"checkedAt"`
-	OK               bool       `json:"ok"`
-	LatencyMS        int64      `json:"latencyMs"`
-	StatusCode       int        `json:"statusCode,omitempty"`
-	Failures         int        `json:"failures,omitempty"`
-	Error            string     `json:"error,omitempty"`
-	Inconclusive     bool       `json:"inconclusive,omitempty"`
-	Basis            string     `json:"basis,omitempty"`
-	LastSuccess      *time.Time `json:"lastSuccess,omitempty"`
-	SuccessLatencyMS int64      `json:"successLatencyMs,omitempty"`
+	Source           string                `json:"source"`
+	CheckedAt        time.Time             `json:"checkedAt"`
+	OK               bool                  `json:"ok"`
+	LatencyMS        int64                 `json:"latencyMs"`
+	StatusCode       int                   `json:"statusCode,omitempty"`
+	Failures         int                   `json:"failures,omitempty"`
+	Error            string                `json:"error,omitempty"`
+	Inconclusive     bool                  `json:"inconclusive,omitempty"`
+	Basis            string                `json:"basis,omitempty"`
+	LastSuccess      *time.Time            `json:"lastSuccess,omitempty"`
+	SuccessLatencyMS int64                 `json:"successLatencyMs,omitempty"`
+	Playback         *modulePlaybackHealth `json:"playback,omitempty"`
 }
 
 type moduleHealthStore struct {
-	mu      sync.Mutex
-	items   map[string]moduleHealth
-	running map[string]bool
-	batch   bool
+	mu              sync.Mutex
+	items           map[string]moduleHealth
+	running         map[string]bool
+	playbackRunning map[string]chan struct{}
+	batch           bool
 }
 
 func (h *moduleHealthStore) initLocked(directory string) {
@@ -42,6 +44,7 @@ func (h *moduleHealthStore) initLocked(directory string) {
 	}
 	h.items = map[string]moduleHealth{}
 	h.running = map[string]bool{}
+	h.playbackRunning = map[string]chan struct{}{}
 	if raw, err := os.ReadFile(filepath.Join(directory, "module-health.json")); err == nil {
 		var saved map[string]moduleHealth
 		if json.Unmarshal(raw, &saved) == nil && saved != nil {
@@ -64,6 +67,16 @@ func (item moduleHealth) effective(now time.Time) moduleHealth {
 		item.Error = "旧探测无法确认站源状态"
 	}
 	return item
+}
+
+func (item moduleHealth) display(now time.Time) moduleHealth {
+	if playback := item.Playback; playback != nil {
+		return moduleHealth{
+			Source: item.Source, CheckedAt: playback.CheckedAt, Basis: "playback",
+			OK: playback.Error == "", LatencyMS: playback.LatencyMS, Error: playback.Error,
+		}
+	}
+	return item.effective(now)
 }
 
 func (h *moduleHealthStore) saveLocked(directory string) {
@@ -121,7 +134,7 @@ func (h *moduleHealthStore) snapshot(directory string, sources []string) []modul
 	out := make([]moduleHealth, 0, len(sources))
 	for _, source := range sources {
 		if item, ok := h.items[source]; ok {
-			out = append(out, item.effective(time.Now()))
+			out = append(out, item.display(time.Now()))
 		}
 	}
 	return out
@@ -174,17 +187,17 @@ func (engine *nativeEngine) probeModules(sources []string) {
 	go func() {
 		defer func() { h.mu.Lock(); h.batch = false; h.mu.Unlock() }()
 		for _, id := range sources {
-			_, _ = engine.probeModule(context.Background(), id, false)
+			_, _ = engine.probeModuleReachability(context.Background(), id)
 		}
 	}()
 }
 
-func (engine *nativeEngine) probeModule(ctx context.Context, source string, force bool) (*moduleHealth, error) {
+func (engine *nativeEngine) probeModuleReachability(ctx context.Context, source string) (*moduleHealth, error) {
 	descriptor, ok := registeredDescriptor(source)
 	if !ok {
 		return nil, errNativeBuildSource
 	}
-	if !force && descriptor.HealthProbe != nil && !*descriptor.HealthProbe {
+	if descriptor.HealthProbe != nil && !*descriptor.HealthProbe {
 		return nil, nil
 	}
 	p, ok := engine.downloader.provider(source)
@@ -232,9 +245,13 @@ func (engine *nativeEngine) probeModule(ctx context.Context, source string, forc
 		}
 	}
 	if len(targets) == 0 {
-		states := engine.health.snapshot(engine.directory, []string{source})
-		if len(states) > 0 && states[0].Basis == "catalog" {
-			return &states[0], nil
+		h := &engine.health
+		h.mu.Lock()
+		h.initLocked(engine.directory)
+		state := h.items[source].effective(time.Now())
+		h.mu.Unlock()
+		if state.Basis == "catalog" {
+			return &state, nil
 		}
 		return &moduleHealth{Source: source, CheckedAt: time.Now(),
 			Inconclusive: true, Error: "站源未声明可探测的地址"}, nil
@@ -244,8 +261,7 @@ func (engine *nativeEngine) probeModule(ctx context.Context, source string, forc
 	h.initLocked(engine.directory)
 	last, exists := h.items[source]
 	interval := 30 * time.Minute * time.Duration(1<<min(max(last.Failures-2, 0), 3))
-	if h.running[source] || (exists && time.Since(last.CheckedAt) < interval && !force) ||
-		(exists && time.Since(last.CheckedAt) < time.Minute) {
+	if h.running[source] || (exists && time.Since(last.CheckedAt) < interval) {
 		h.mu.Unlock()
 		if exists {
 			current := last.effective(time.Now())
@@ -330,6 +346,7 @@ func (engine *nativeEngine) probeModule(ctx context.Context, source string, forc
 	delete(h.running, source)
 	latest := h.items[source]
 	result.LastSuccess, result.SuccessLatencyMS = latest.LastSuccess, latest.SuccessLatencyMS
+	result.Playback = latest.Playback
 	h.items[source] = result
 	h.saveLocked(engine.directory)
 	current := result.effective(time.Now())

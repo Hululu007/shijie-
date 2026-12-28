@@ -1,0 +1,20 @@
+{
+  "id": "eporner",
+  "name": "Eporner",
+  "version": "1.0.0",
+  "description": "Eporner 官方公开 API · 最新/周榜/月榜/最热/好评/1080P · HLS + MP4 多画质",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "Eporner",
+  "baseUrl": "https://www.eporner.com",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "www.eporner.com",
+    "eporner.com",
+    "*.eporner.com"
+  ]
+}

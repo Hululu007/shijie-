@@ -1,0 +1,31 @@
+{
+  "id": "ttyys",
+  "name": "电影天堂",
+  "version": "1.0.0",
+  "description": "电影天堂 ttyys · 电影/剧集/动漫/其他 · 多线路多集 HLS · 国内直连",
+  "runtime": "js",
+  "api": 1,
+  "adult": false,
+  "capabilities": ["search"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "电影天堂",
+  "baseUrl": "https://www.ttyys.com",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "www.ttyys.com",
+    "ttyys.com",
+    "*.ttyys.com",
+    "*.mdzypic.com",
+    "*.maowushi.com",
+    "*.modujx17.com",
+    "*.hongniuzyimage.com",
+    "*.guangsuimage.com",
+    "*.wmdb.tv",
+    "*.doubanio.com",
+    "*.mtzy2.com",
+    "*.iqiyipic.com",
+    "*.xinlangtupian.com",
+    "*.xltupian.com"
+  ]
+}

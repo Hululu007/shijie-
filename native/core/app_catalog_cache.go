@@ -247,9 +247,34 @@ func migrateNativeDrama(drama LibraryDrama) LibraryDrama {
 }
 
 func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
+	return engine.readCatalogCache(source, false)
+}
+
+func (engine *nativeEngine) readCatalogCache(source string, allCategories bool) nativeCatalogResult {
 	source = canonicalProviderSource(source)
 	engine.mu.Lock()
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
+	if allCategories {
+		var keys []string
+		for key := range engine.catalogs {
+			if strings.HasPrefix(key, source+"|") {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		seen := make(map[string]bool, len(items))
+		for _, item := range items {
+			seen[item.ID] = true
+		}
+		for _, key := range keys {
+			for _, item := range engine.catalogs[key] {
+				if !seen[item.ID] {
+					items = append(items, item)
+					seen[item.ID] = true
+				}
+			}
+		}
+	}
 	state, found := engine.catalogStates[source]
 	saveErr := engine.catalogSaveError
 	engine.mu.Unlock()
@@ -307,6 +332,8 @@ func MergeNativeDrama(previous, fresh LibraryDrama) LibraryDrama {
 	}
 	if fresh.Cover == "" {
 		fresh.Cover = previous.Cover
+	} else {
+		fresh.Cover = preserveNativeCoverHeaders(previous.Cover, fresh.Cover)
 	}
 	if fresh.Category == "" || nativeGenericCategory(fresh.Category) && previous.Category != "" && !nativeGenericCategory(previous.Category) {
 		fresh.Category = previous.Category
@@ -348,15 +375,23 @@ func mergeNativeDetailMetadata(previous, detail LibraryDrama) LibraryDrama {
 	if previous.ID != detail.ID {
 		return MergeNativeDrama(previous, detail)
 	}
-	if isNativePosterCandidate(previous.Cover) || !isNativePosterCandidate(detail.Cover) {
-		detail.Cover = previous.Cover
+	previousURL, _ := parseNativeCoverAddress(previous.Cover)
+	detailURL, headers := parseNativeCoverAddress(detail.Cover)
+	if isNativePosterURL(previousURL) || !isNativePosterURL(detailURL) {
+		if headers == (coverRequestHeaders{}) || !sameNativeCoverAddress(previousURL, detailURL) {
+			detail.Cover = previous.Cover
+		}
 	}
 	return MergeNativeDrama(previous, detail)
 }
 
 func isNativePosterCandidate(value string) bool {
-	address, err := url.Parse(strings.TrimSpace(value))
-	return err == nil && ValidNativeCoverURL(address) &&
+	address, _ := parseNativeCoverAddress(value)
+	return isNativePosterURL(address)
+}
+
+func isNativePosterURL(address *url.URL) bool {
+	return address != nil &&
 		!strings.Contains(strings.ToLower(address.Path), "cover-placeholder")
 }
 

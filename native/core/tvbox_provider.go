@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -164,6 +165,8 @@ func (p *tvboxProvider) buildAPIURL(params url.Values) (string, error) {
 
 type tvboxVodItem struct {
 	ID             any    `json:"vod_id"`
+	TypeID         any    `json:"type_id"`
+	ParentTypeID   any    `json:"type_id_1"`
 	Name           string `json:"vod_name"`
 	Pic            string `json:"vod_pic"`
 	Remarks        string `json:"vod_remarks"`
@@ -313,7 +316,7 @@ func (p *tvboxProvider) Categories(ctx context.Context, _ bool) ([]Category, err
 	for _, c := range resp.Class {
 		id := anyToString(c.TypeID)
 		name := strings.TrimSpace(c.TypeName)
-		if id == "" || name == "" || seen[id] {
+		if id == "" || name == "" || seen[id] || p.excludesCategory(id) {
 			continue
 		}
 		seen[id] = true
@@ -341,6 +344,9 @@ func (p *tvboxProvider) CategoryFilters(ctx context.Context) (map[string][]Categ
 	}
 	out := make(map[string][]CategoryFilter, len(resp.Filters))
 	for tid, groups := range resp.Filters {
+		if p.excludesCategory(tid) {
+			continue
+		}
 		list := make([]CategoryFilter, 0, len(groups))
 		for _, group := range groups {
 			items := make([]CategoryFilterItem, 0, len(group.Value))
@@ -359,11 +365,20 @@ func (p *tvboxProvider) CategoryFilters(ctx context.Context) (map[string][]Categ
 	return out, nil
 }
 
+func (p *tvboxProvider) excludesCategory(id string) bool {
+	return slices.Contains(p.site.ExcludedCategories, id)
+}
+
+func (p *tvboxProvider) CoverReferer(string) string {
+	return p.site.DetailURL
+}
+
 func (p *tvboxProvider) toDramas(items []tvboxVodItem) []Drama {
 	out := make([]Drama, 0, len(items))
 	for _, item := range items {
 		vodID := anyToString(item.ID)
-		if vodID == "" {
+		if vodID == "" || p.excludesCategory(anyToString(item.TypeID)) ||
+			p.excludesCategory(anyToString(item.ParentTypeID)) {
 			continue
 		}
 		badge := strings.TrimSpace(item.Remarks)
@@ -402,6 +417,9 @@ func (p *tvboxProvider) catalogPageWithPagination(ctx context.Context, page int,
 		page = 1
 	}
 	cat := strings.TrimSpace(category)
+	if p.excludesCategory(cat) {
+		return nil, false, nil, nil
+	}
 	var resp tvboxResponse
 	if p.site.Kind == tvbox.KindJar {
 		if cat == "" || cat == "all" {
@@ -453,7 +471,7 @@ func (p *tvboxProvider) catalogPageWithPagination(ctx context.Context, page int,
 	}
 	dramas := p.toDramas(resp.List)
 	pageCount := anyToInt(resp.PageCount)
-	hasMore := pageCount > page || (pageCount == 0 && len(dramas) >= 20)
+	hasMore := pageCount > page || (pageCount == 0 && len(resp.List) >= 20)
 	var pagination *CatalogPagination
 	if cat != "" && cat != "all" {
 		pagination = tvboxCatalogPagination(resp, page)
@@ -507,7 +525,7 @@ func (p *tvboxProvider) Search(ctx context.Context, page int, query string) ([]D
 	}
 	dramas := p.toDramas(resp.List)
 	pageCount := anyToInt(resp.PageCount)
-	hasMore := pageCount > page || (pageCount == 0 && len(dramas) >= 20)
+	hasMore := pageCount > page || (pageCount == 0 && len(resp.List) >= 20)
 	return dramas, hasMore, nil
 }
 

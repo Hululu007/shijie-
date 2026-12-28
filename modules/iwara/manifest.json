@@ -1,0 +1,22 @@
+{
+  "id": "iwara",
+  "name": "Iwara",
+  "version": "1.0.0",
+  "description": "Iwara 官方公开 API · 热门/最新/标签 · MP4 多清晰度播放（内置 SHA-1 签名）",
+  "runtime": "js",
+  "api": 1,
+  "adult": true,
+  "capabilities": ["search", "suggestions"],
+  "group": "video",
+  "groupName": "影视",
+  "entryName": "Iwara",
+  "baseUrl": "https://www.iwara.tv",
+  "allowEmptyCatalog": true,
+  "hosts": [
+    "api.iwara.tv",
+    "iwara.tv",
+    "*.iwara.tv",
+    "files.iwara.tv",
+    "*.iwara.link"
+  ]
+}

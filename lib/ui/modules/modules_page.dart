@@ -19,6 +19,7 @@ import '../app_scope.dart';
 import '../explore/custom_action_sheet.dart';
 import '../explore/source_picker.dart'
     show ModuleHealthIndicator, showModuleHealth, showSourceGroupManager;
+import '../netdisk/tvbox_page.dart';
 import '../settings/proxy_options.dart';
 import '../settings/settings_rows.dart';
 import '../shell/app_shell.dart';
@@ -252,6 +253,8 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _editMirror({String? current}) async {
+    final television = AppScope.of(context).television;
+    final field = GlobalKey<FormFieldState<String>>();
     final initial = current ?? '';
     var value = initial;
     final address = await showDialog<String>(
@@ -259,8 +262,9 @@ class _ModulesPageState extends State<ModulesPage>
       builder: (context) => AlertDialog(
         title: Text(tr(current == null ? '添加仓库' : '编辑仓库')),
         content: TextFormField(
+          key: field,
           initialValue: initial,
-          autofocus: true,
+          autofocus: !television,
           keyboardType: TextInputType.url,
           decoration: InputDecoration(
             labelText: tr('索引地址'),
@@ -272,6 +276,21 @@ class _ModulesPageState extends State<ModulesPage>
           },
         ),
         actions: [
+          if (television)
+            TextButton.icon(
+              autofocus: true,
+              onPressed: () async {
+                final address = await showLanAddressDialog(context);
+                if (address != null &&
+                    context.mounted &&
+                    ModalRoute.of(context)?.isCurrent == true) {
+                  value = address;
+                  field.currentState?.didChange(address);
+                }
+              },
+              icon: const Icon(Icons.qr_code_rounded),
+              label: Text(tr('扫码输入')),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(tr('取消')),
@@ -1938,6 +1957,18 @@ class _ModulesPageState extends State<ModulesPage>
                 ),
               ),
               ?_addRepositoryButton(),
+              if (_canInstall)
+                FocusRing(
+                  radius: 20,
+                  child: TextButton.icon(
+                    onPressed: () => openPage<void>(
+                      context,
+                      (_) => TvboxPage(store: _store),
+                    ),
+                    icon: const Icon(Icons.subscriptions_outlined),
+                    label: Text(tr('订阅')),
+                  ),
+                ),
               ?_refreshButton(),
               ?_localInstallButton(),
               ?_manageGroupsButton(),

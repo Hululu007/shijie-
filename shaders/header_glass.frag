@@ -17,9 +17,6 @@ const float twoPi = 6.2831853;
 
 vec3 sampleScene(vec2 point) {
   vec2 uv = (point + uOrigin) * uRatio / uTextureSize;
-#ifdef IMPELLER_TARGET_OPENGLES
-  uv.y = 1.0 - uv.y;
-#endif
   return texture(uScene, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
 }
 

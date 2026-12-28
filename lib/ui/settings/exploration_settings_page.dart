@@ -196,9 +196,9 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
         const PanelDivider(),
         ValueTile<ExplorationOrientation>(
           title: tr('播放方向'),
-          options: const {
-            ExplorationOrientation.portrait: '竖屏',
-            ExplorationOrientation.landscape: '横屏',
+          options: {
+            ExplorationOrientation.portrait: tr('竖屏'),
+            ExplorationOrientation.landscape: tr('横屏'),
           },
           value: _store.explorationPreferences.orientation,
           onChanged: (value) => _store.updateExplorationPreferences(
@@ -238,7 +238,7 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
           title: tr('首集预缓存时长'),
           options: {
             for (final seconds in ExplorationPreferences.cacheDurations)
-              seconds: seconds == 0 ? tr('仅解析') : '$seconds 秒',
+              seconds: seconds == 0 ? tr('仅解析') : tr('{0} 秒', [seconds]),
           },
           value: _store.explorationPreferences.cacheSeconds,
           onChanged: (value) => _store.updateExplorationPreferences(
@@ -247,10 +247,10 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
         ),
         ValueTile<ExplorationPrefetchTiming>(
           title: tr('后续作品预取时机'),
-          options: const {
-            ExplorationPrefetchTiming.duringPlayback: '播放时预取',
-            ExplorationPrefetchTiming.afterBuffered: '缓冲完预取',
-            ExplorationPrefetchTiming.onSwipe: '上滑时预取',
+          options: {
+            ExplorationPrefetchTiming.duringPlayback: tr('播放时预取'),
+            ExplorationPrefetchTiming.afterBuffered: tr('缓冲完预取'),
+            ExplorationPrefetchTiming.onSwipe: tr('上滑时预取'),
           },
           value: _store.explorationPreferences.prefetchTiming,
           onChanged: (value) => _store.updateExplorationPreferences(
@@ -331,8 +331,8 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
               PopupMenuButton<String>(
                 onSelected: (action) => _groupAction(action, group),
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'rename', child: Text('重命名')),
-                  const PopupMenuItem(value: 'delete', child: Text('删除')),
+                  PopupMenuItem(value: 'rename', child: Text(tr('重命名'))),
+                  PopupMenuItem(value: 'delete', child: Text(tr('删除'))),
                 ],
               ),
             ],
@@ -385,10 +385,10 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
     tooltip: tr('添加站点'),
     icon: const Icon(Icons.add_rounded),
     onSelected: (action) => _addRule(group, action),
-    itemBuilder: (_) => const [
-      PopupMenuItem(value: _RuleAction.category, child: Text('分类')),
-      PopupMenuItem(value: _RuleAction.source, child: Text('整站')),
-      PopupMenuItem(value: _RuleAction.sourceGroup, child: Text('站源分组')),
+    itemBuilder: (_) => [
+      PopupMenuItem(value: _RuleAction.category, child: Text(tr('分类'))),
+      PopupMenuItem(value: _RuleAction.source, child: Text(tr('整站'))),
+      PopupMenuItem(value: _RuleAction.sourceGroup, child: Text(tr('站源分组'))),
     ],
   );
 
@@ -439,7 +439,7 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
 
   Future<void> _createGroup() async {
     final prefs = _store.explorationPreferences;
-    final name = await _askName('探索组 ${prefs.groups.length + 1}');
+    final name = await _askName(tr('探索组 {0}', [prefs.groups.length + 1]));
     if (name == null) return;
     final group = ExplorationGroup(
       id: '${DateTime.now().microsecondsSinceEpoch}',
@@ -533,7 +533,7 @@ class _ExplorationSettingsPageState extends State<ExplorationSettingsPage> {
         content: FormTextField(
           controller: controller,
           autofocus: true,
-          decoration: const InputDecoration(labelText: '名称'),
+          decoration: InputDecoration(labelText: tr('名称')),
         ),
         actions: [
           TextButton(

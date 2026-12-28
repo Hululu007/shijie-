@@ -525,6 +525,7 @@ abstract class AppRepository {
     Future<void> cancelled,
   ) => catalog(source, query: query, page: page);
   Future<CatalogPage> cached(String source, {String category = ''});
+  Future<CatalogPage> cachedForTagSearch(String source) => cached(source);
   Future<String> cover(Drama drama, {bool force = false});
   Future<String> coverCancelable(
     Drama drama,
@@ -1739,6 +1740,11 @@ class NativeRepository extends AppRepository {
     });
     _initialized = true;
     _installSources(build['sources']);
+    if (!background) {
+      await SystemProxyMonitor.start((value) async {
+        await _call({'action': 'updateSystemProxy', 'systemProxy': value});
+      });
+    }
     if (!background && WebViewBridge.renderSupported) {
       try {
         await WebViewBridge.ensureRenderBridge(this);
@@ -1772,9 +1778,6 @@ class NativeRepository extends AppRepository {
           // Older Android hosts do not expose network changes.
         }
       }
-      SystemProxyMonitor.start((value) async {
-        await _call({'action': 'updateSystemProxy', 'systemProxy': value});
-      });
     }
   }
 
@@ -1905,14 +1908,26 @@ class NativeRepository extends AppRepository {
   );
 
   @override
-  Future<CatalogPage> cached(String source, {String category = ''}) async =>
-      CatalogPage.fromJson(
-        await _call({
-          'action': 'cached',
-          'source': source,
-          'category': category,
-        }),
-      );
+  Future<CatalogPage> cached(String source, {String category = ''}) =>
+      _cached(source, category: category);
+
+  @override
+  Future<CatalogPage> cachedForTagSearch(String source) =>
+      _cached(source, allCategories: true);
+
+  Future<CatalogPage> _cached(
+    String source, {
+    String category = '',
+    bool allCategories = false,
+  }) async => CatalogPage.fromJson(
+    await _call({
+      'action': 'cached',
+      'source': source,
+      'category': category,
+      if (allCategories) 'allCategories': true,
+    }),
+  );
+
   @override
   bool coverCached(Drama drama, {bool thumbnail = false}) {
     final cover = _coverPaths[_coverKey(drama, thumbnail)];

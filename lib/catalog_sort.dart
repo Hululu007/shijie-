@@ -1,15 +1,22 @@
 import 'package:lpinyin/lpinyin.dart';
 
-String normalizedSearchText(String text) {
-  final value = String.fromCharCodes(
-    text.runes.map(
-      (rune) => rune >= 0xff01 && rune <= 0xff5e ? rune - 0xfee0 : rune,
-    ),
-  );
-  return value.toLowerCase().replaceAll(
-    RegExp(r'[\s\u3000，。！？、：；·「」『』（）【】《》“”‘’.,!?:;\-_/()\[\]{}]+'),
-    '',
-  );
+final _searchSeparators = RegExp(
+  r'[\s\u3000，。！？、：；·「」『』（）【】《》“”‘’.,!?:;\-_/()\[\]{}]+',
+);
+final _tagSpaces = RegExp(r'\s+');
+
+String _foldSearchText(String text) => String.fromCharCodes(
+  text.runes.map(
+    (rune) => rune >= 0xff01 && rune <= 0xff5e ? rune - 0xfee0 : rune,
+  ),
+).toLowerCase();
+
+String normalizedSearchText(String text) =>
+    _foldSearchText(text).replaceAll(_searchSeparators, '');
+
+String normalizedTagText(String text) {
+  final value = _foldSearchText(text).replaceAll(_tagSpaces, '');
+  return value.replaceAll(_searchSeparators, '').isEmpty ? '' : value;
 }
 
 bool matchesTitle(String title, String query) {
