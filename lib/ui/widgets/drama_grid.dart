@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../drama_feed.dart';
+import '../../explore_layout.dart';
 import '../../models.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
@@ -1134,6 +1135,74 @@ class _TextOnlyCard extends StatelessWidget {
   }
 }
 
+class SliverWaterfall extends StatelessWidget {
+  const SliverWaterfall({
+    super.key,
+    required this.width,
+    required this.columns,
+    required this.itemCount,
+    required this.estimateHeight,
+    required this.itemBuilder,
+  });
+
+  final double width;
+  final int columns;
+  final int itemCount;
+  final double Function(BuildContext context, int index, double width)
+  estimateHeight;
+  final Widget Function(BuildContext context, int index, double width)
+  itemBuilder;
+
+  static const _gap = 8.0;
+
+  static int _shortestColumn(List<double> heights) {
+    var target = 0;
+    for (var column = 1; column < heights.length; column++) {
+      if (heights[column] < heights[target]) target = column;
+    }
+    return target;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final columnWidth = math.max(0.0, width - _gap * (columns - 1)) / columns;
+    final buckets = List.generate(columns, (_) => <int>[]);
+    final heights = List.filled(columns, 0.0);
+    for (var index = 0; index < itemCount; index++) {
+      final target = _shortestColumn(heights);
+      buckets[target].add(index);
+      heights[target] += estimateHeight(context, index, columnWidth) + _gap;
+    }
+
+    return SliverCrossAxisGroup(
+      slivers: [
+        for (var column = 0; column < columns; column++) ...[
+          if (column > 0)
+            const SliverConstrainedCrossAxis(
+              maxExtent: _gap,
+              sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
+            ),
+          SliverList.builder(
+            itemCount: buckets[column].length,
+            itemBuilder: (context, row) {
+              final child = itemBuilder(
+                context,
+                buckets[column][row],
+                columnWidth,
+              );
+              return Padding(
+                key: child.key,
+                padding: const EdgeInsets.only(bottom: _gap),
+                child: child,
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 /// 瀑布流：多列，每列宽度相同，卡片高度随标题行数变化。
 ///
 /// 与瀑布流不同的是封面用 3:4（比海报宽），宽图不会被裁太多；
@@ -1174,9 +1243,6 @@ class DramaSliverWaterfall extends StatelessWidget {
   /// 自定义标题行数；null 表示自动，0 表示隐藏。
   final int? titleLines;
 
-  static const _gap = 8.0;
-  static const _maxTitleLines = 3;
-
   static int resolveColumns(double width, int columns) {
     if (columns >= 2 && columns <= 8) return columns;
     // 窄屏两列，宽屏按 180 一列估
@@ -1184,7 +1250,9 @@ class DramaSliverWaterfall extends StatelessWidget {
   }
 
   static int? _resolveTitleLines(int? titleLines) => switch (titleLines) {
-    final int lines when lines >= 0 && lines <= _maxTitleLines => lines,
+    final int lines
+        when lines >= 0 && lines <= ExploreLayout.maxManualTitleLines =>
+      lines,
     _ => null,
   };
 
@@ -1200,7 +1268,7 @@ class DramaSliverWaterfall extends StatelessWidget {
     final scaler = MediaQuery.textScalerOf(context).scale(fontSize);
     final perLine = (colWidth / scaler).floor().clamp(2, 100);
     final length = title.runes.length;
-    return (length / perLine).ceil().clamp(1, _maxTitleLines);
+    return (length / perLine).ceil().clamp(1, ExploreLayout.maxAutoTitleLines);
   }
 
   static double _estimatedCaptionExtent(int lines, bool showSubtitle) =>
@@ -1220,9 +1288,7 @@ class DramaSliverWaterfall extends StatelessWidget {
       _resolveTitleLines(titleLines),
     );
     final aspect = CoverAspectCache.of(drama.id) ?? waterfallCoverAspect;
-    return columnWidth / aspect +
-        _estimatedCaptionExtent(lines, showSubtitle) +
-        _gap;
+    return columnWidth / aspect + _estimatedCaptionExtent(lines, showSubtitle);
   }
 
   static int capacityFor(
@@ -1235,10 +1301,12 @@ class DramaSliverWaterfall extends StatelessWidget {
     int? titleLines,
   ) {
     final count = resolveColumns(width, columns);
-    final columnWidth = (width - _gap * (count - 1)) / count;
+    const gap = SliverWaterfall._gap;
+    final columnWidth = (width - gap * (count - 1)) / count;
     final extents = [
       for (final drama in sample)
-        _estimatedExtent(context, drama, columnWidth, showSubtitle, titleLines),
+        _estimatedExtent(context, drama, columnWidth, showSubtitle, titleLines) +
+            gap,
     ];
     final fallback = extents.isEmpty
         ? columnWidth / waterfallCoverAspect +
@@ -1246,12 +1314,12 @@ class DramaSliverWaterfall extends StatelessWidget {
                 _resolveTitleLines(titleLines) ?? 1,
                 showSubtitle,
               ) +
-              _gap
+              gap
         : extents.reduce((a, b) => a + b) / extents.length;
     final heights = List.filled(count, 0.0);
     var capacity = 0;
     while (true) {
-      final column = _shortestColumn(heights);
+      final column = SliverWaterfall._shortestColumn(heights);
       if (heights[column] >= height && capacity > 0) return capacity;
       heights[column] += capacity < extents.length
           ? extents[capacity]
@@ -1260,83 +1328,48 @@ class DramaSliverWaterfall extends StatelessWidget {
     }
   }
 
-  static int _shortestColumn(List<double> heights) {
-    var target = 0;
-    for (var column = 1; column < heights.length; column++) {
-      if (heights[column] < heights[target]) target = column;
-    }
-    return target;
-  }
-
   @override
   Widget build(BuildContext context) {
     if (items.isEmpty) return const SliverToBoxAdapter(child: SizedBox());
     // 封面真实比例是解码后才知道的，监听缓存变化重排一次。
     return ValueListenableBuilder<int>(
       valueListenable: CoverAspectCache.revision,
-      builder: (context, _, _) => _buildColumns(context),
-    );
-  }
-
-  Widget _buildColumns(BuildContext context) {
-    final count = resolveColumns(width, columns);
-    final colWidth = (width - _gap * (count - 1)) / count;
-
-    // 贪心分配：每条放进当前最矮的列，尽量让各列底部齐平
-    final buckets = List.generate(count, (_) => <int>[]);
-    final heights = List.filled(count, 0.0);
-    for (var i = 0; i < items.length; i++) {
-      final target = _shortestColumn(heights);
-      buckets[target].add(i);
-      heights[target] += _estimatedExtent(
-        context,
-        items[i],
-        colWidth,
-        showSubtitle,
-        titleLines,
-      );
-    }
-
-    return SliverCrossAxisGroup(
-      slivers: [
-        for (var column = 0; column < count; column++) ...[
-          if (column > 0)
-            const SliverConstrainedCrossAxis(
-              maxExtent: _gap,
-              sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
-            ),
-          SliverList.builder(
-            itemCount: buckets[column].length,
-            itemBuilder: (context, row) {
-              final index = buckets[column][row];
-              final drama = items[index];
-              return Padding(
-                key: ValueKey(drama.id),
-                padding: const EdgeInsets.only(bottom: _gap),
-                child: _WaterfallCard(
-                  drama: drama,
-                  rank: rankOf?.call(drama),
-                  watched: watchedOf?.call(drama) ?? false,
-                  autofocus: autofocus && column == 0 && row == 0,
-                  showScore: showScore,
-                  exploreBlur: exploreBlur,
-                  subtitle: subtitleOf?.call(drama),
-                  showSubtitle: showSubtitle,
-                  titleLines: _resolveTitleLines(titleLines),
-                  onTap: () => onOpen(drama),
-                  onMore: onMore == null ? null : () => onMore!(drama),
-                ),
-              );
-            },
-          ),
-        ],
-      ],
+      builder: (context, _, _) => SliverWaterfall(
+        width: width,
+        columns: resolveColumns(width, columns),
+        itemCount: items.length,
+        estimateHeight: (context, index, columnWidth) => _estimatedExtent(
+          context,
+          items[index],
+          columnWidth,
+          showSubtitle,
+          titleLines,
+        ),
+        itemBuilder: (context, index, _) {
+          final drama = items[index];
+          return _WaterfallCard(
+            key: ValueKey(drama.id),
+            drama: drama,
+            rank: rankOf?.call(drama),
+            watched: watchedOf?.call(drama) ?? false,
+            autofocus: autofocus && index == 0,
+            showScore: showScore,
+            exploreBlur: exploreBlur,
+            subtitle: subtitleOf?.call(drama),
+            showSubtitle: showSubtitle,
+            titleLines: _resolveTitleLines(titleLines),
+            onTap: () => onOpen(drama),
+            onMore: onMore == null ? null : () => onMore!(drama),
+          );
+        },
+      ),
     );
   }
 }
 
 class _WaterfallCard extends StatelessWidget {
   const _WaterfallCard({
+    super.key,
     required this.drama,
     required this.watched,
     required this.autofocus,
@@ -1399,7 +1432,7 @@ class _WaterfallCard extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(2, 4, 2, 0),
                 child: Text(
                   drama.title,
-                  maxLines: titleLines ?? DramaSliverWaterfall._maxTitleLines,
+                  maxLines: titleLines ?? ExploreLayout.maxAutoTitleLines,
                   overflow: TextOverflow.ellipsis,
                   style: DramaTile.titleStyle(context, watched: watched),
                 ),

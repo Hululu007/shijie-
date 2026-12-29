@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../download_collections.dart';
+import '../../episode_download_selection.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
@@ -16,16 +17,18 @@ class DownloadPickerPage extends StatefulWidget {
     super.key,
     required this.store,
     required this.detail,
+    this.initialRouteName,
   });
   final LocalStore store;
   final DramaDetail detail;
+  final String? initialRouteName;
 
   @override
   State<DownloadPickerPage> createState() => _DownloadPickerPageState();
 }
 
 class _DownloadPickerPageState extends State<DownloadPickerPage> {
-  final _selected = <int>{};
+  late final EpisodeDownloadSelection _selection;
   Set<int> _downloaded = const {};
   Set<int> _downloading = const {};
   bool _marked = false;
@@ -36,11 +39,13 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
   @override
   void initState() {
     super.initState();
-    final includeVip = widget.store.downloadPreferences.includeVip;
-    _selected.addAll([
-      for (final (index, episode) in _episodes.indexed)
-        if (includeVip || !episode.vip) index,
-    ]);
+    _selection = EpisodeDownloadSelection(
+      _episodes,
+      routeName: widget.initialRouteName,
+      includeVip: widget.store.downloadPreferences.includeVip,
+      locked: (index) =>
+          _downloaded.contains(index) || _downloading.contains(index),
+    );
   }
 
   @override
@@ -63,42 +68,16 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
       setState(() {
         _downloaded = indexes(marks.downloaded);
         _downloading = indexes(marks.downloading);
-        _selected.removeWhere(
-          (index) =>
-              _downloaded.contains(index) || _downloading.contains(index),
-        );
+        _selection.removeLocked();
       });
     } catch (_) {}
   }
 
-  List<int> get _selectable {
-    final includeVip = widget.store.downloadPreferences.includeVip;
-    return [
-      for (final (index, episode) in _episodes.indexed)
-        if (!_downloaded.contains(index) &&
-            !_downloading.contains(index) &&
-            (includeVip || !episode.vip))
-          index,
-    ];
-  }
-
-  bool get _all {
-    final selectable = _selectable;
-    return selectable.isNotEmpty && selectable.every(_selected.contains);
-  }
-
-  void _toggleAll() => setState(() {
-    if (_all) {
-      _selected.clear();
-    } else {
-      _selected.addAll(_selectable);
-    }
-  });
-
   Future<void> _submit() async {
-    if (_selected.isEmpty || _submitting) return;
+    if (_submitting) return;
+    final indexes = _selection.selectedIndexes;
+    if (indexes.isEmpty) return;
     setState(() => _submitting = true);
-    final indexes = _selected.toList()..sort();
     final added = await downloadEpisodes(context, widget.store, widget.detail, [
       for (final index in indexes) _episodes[index],
     ]);
@@ -110,21 +89,24 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
     }
   }
 
-  Widget _selectAllButton() => FocusRing(
-    radius: 20,
-    child: TextButton(
-      onPressed: _submitting ? null : _toggleAll,
-      child: FadeSwitcher(
-        duration: Motion.short,
-        child: Text(_all ? tr('取消全选') : tr('全选'), key: ValueKey(_all)),
+  Widget _selectAllButton() {
+    final all = _selection.allSelected;
+    return FocusRing(
+      radius: 20,
+      child: TextButton(
+        onPressed: _submitting ? null : () => setState(_selection.toggleAll),
+        child: FadeSwitcher(
+          duration: Motion.short,
+          child: Text(all ? tr('取消全选') : tr('全选'), key: ValueKey(all)),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _submitButton() => FocusRing(
     radius: 20,
     child: FilledButton.icon(
-      onPressed: _selected.isEmpty || _submitting ? null : _submit,
+      onPressed: _selection.count == 0 || _submitting ? null : _submit,
       icon: ToggleIconSwitcher(
         child: _submitting
             ? const SizedBox.square(
@@ -142,7 +124,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         duration: Motion.of(context, Motion.short),
         curve: Motion.standard,
         child: Text(
-          _selected.isEmpty ? tr('下载') : tr('下载 {0} 集', [_selected.length]),
+          _selection.count == 0 ? tr('下载') : tr('下载 {0} 集', [_selection.count]),
         ),
       ),
     ),
@@ -185,8 +167,8 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
   }) => EpisodeGrid(
     episodes: _episodes,
     current: -1,
-    selecting: !_submitting,
-    selected: _selected,
+    selection: _selection,
+    selectionEnabled: !_submitting,
     downloaded: _downloaded,
     downloading: _downloading,
     minCellWidth: minCellWidth,

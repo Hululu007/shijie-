@@ -146,6 +146,33 @@ void main() {
     },
   );
 
+  test('Discover remembers four title lines per source and layout', () async {
+    final store = await _open();
+    const layouts = [
+      ExploreLayout.grid,
+      ExploreLayout.wideGrid,
+      ExploreLayout.waterfall,
+    ];
+    for (final layout in layouts) {
+      await store.setExploreTitleLines('hongguo', layout, 4);
+    }
+    await store.setExploreTitleLines('other', ExploreLayout.grid, 0);
+
+    final reopened = await restartStore(store);
+    for (final layout in layouts) {
+      expect(reopened.exploreTitleLines('hongguo', layout), 4);
+    }
+    expect(reopened.exploreTitleLines('other', ExploreLayout.grid), 0);
+    expect(reopened.exploreTitleLines('other', ExploreLayout.waterfall), isNull);
+
+    await reopened.setExploreTitleLines('hongguo', ExploreLayout.grid, null);
+    final reset = await restartStore(reopened);
+    expect(reset.exploreTitleLines('hongguo', ExploreLayout.grid), isNull);
+    expect(reset.exploreTitleLines('hongguo', ExploreLayout.wideGrid), 4);
+    expect(reset.exploreTitleLines('hongguo', ExploreLayout.waterfall), 4);
+    expect(reset.exploreTitleLines('other', ExploreLayout.grid), 0);
+  });
+
   group('migration', () {
     test(
       'a legacy module mirror becomes the first custom repository',
@@ -611,6 +638,33 @@ void main() {
       await restarted.setMineHistory(false);
       expect((await restartStore(restarted)).mineHistory, isFalse);
     });
+
+    test(
+      'history layout persists and restores older wide cover settings',
+      () async {
+        final store = await _open();
+        expect(store.historyLayout, HistoryLayout.portrait);
+
+        final olderSettings = {'historyWideLayout': true};
+        await _file(
+          store,
+          'settings.json',
+        ).writeAsString(jsonEncode(olderSettings));
+        final legacy = await restartStore(store);
+        expect(legacy.historyLayout, HistoryLayout.wide);
+        final oldBackup = await legacy.exportBackup();
+
+        await legacy.setHistoryLayout(HistoryLayout.waterfall);
+        final restarted = await restartStore(legacy);
+        expect(restarted.historyLayout, HistoryLayout.waterfall);
+        final newBackup = await restarted.exportBackup();
+
+        await restarted.importBackup(oldBackup);
+        expect(restarted.historyLayout, HistoryLayout.wide);
+        await restarted.importBackup(newBackup);
+        expect(restarted.historyLayout, HistoryLayout.waterfall);
+      },
+    );
 
     test('bottom bar follow, live and download layout persist', () async {
       final store = await _open();

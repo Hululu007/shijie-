@@ -12,6 +12,7 @@ import '../settings/settings_rows.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/choice_panel.dart';
+import '../widgets/cover_aspect_cache.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
@@ -163,26 +164,28 @@ class _HistoryPageState extends State<HistoryPage> {
   List<Widget> _phoneBrowseActions(_View view) => [
     _searchButton(),
     ?_filterButton(view),
-    _wideGridButton(),
+    _layoutButton(),
   ];
 
-  Widget _wideGridButton() {
-    final wide = widget.store.historyWideLayout;
+  Widget _layoutButton() {
+    final layout = widget.store.historyLayout;
+    final values = HistoryLayout.values;
+    final next = values[(layout.index + 1) % values.length];
     return FocusRing(
       radius: 20,
       child: IconButton(
-        tooltip: tr('宽图布局'),
-        isSelected: wide,
-        icon: const Icon(Icons.grid_view_rounded, size: 22),
-        selectedIcon: const Icon(Icons.view_module_rounded, size: 22),
-        onPressed: () async {
-          final next = !widget.store.historyWideLayout;
-          await saveSetting(
-            context,
-            () => widget.store.setHistoryWideLayout(next),
-          );
-          if (mounted) setState(() {});
+        tooltip: switch (layout) {
+          HistoryLayout.portrait => tr('竖图布局'),
+          HistoryLayout.wide => tr('宽图布局'),
+          HistoryLayout.waterfall => tr('瀑布流布局'),
         },
+        icon: Icon(switch (layout) {
+          HistoryLayout.portrait => Icons.grid_view_rounded,
+          HistoryLayout.wide => Icons.view_module_rounded,
+          HistoryLayout.waterfall => Icons.view_quilt_rounded,
+        }, size: 22),
+        onPressed: () =>
+            saveSetting(context, () => widget.store.setHistoryLayout(next)),
       ),
     );
   }
@@ -404,7 +407,7 @@ class _HistoryPageState extends State<HistoryPage> {
           mainAxisSize: MainAxisSize.min,
           spacing: spacing,
           children: view.selection == null
-              ? [search, _wideGridButton()]
+              ? [search, _layoutButton()]
               : _editActions(view),
         ),
       );
@@ -664,9 +667,9 @@ class _HistoryPageState extends State<HistoryPage> {
     ),
   );
 
-  (int, double, double) _grid(BuildContext context, double width) {
+  (int, double, double) _grid(BuildContext context, double width, bool wide) {
     final form = AppScope.formFactorOf(context);
-    if (widget.store.historyWideLayout) {
+    if (wide) {
       final (spacing, runSpacing) = switch (form) {
         FormFactor.phone => (6.0, 6.0),
         FormFactor.television => (20.0, 12.0),
@@ -702,9 +705,7 @@ class _HistoryPageState extends State<HistoryPage> {
   }) => LayoutBuilder(
     builder: (context, constraints) {
       final width = constraints.maxWidth - inset * 2;
-      final (columns, gap, runGap) = _grid(context, width);
-      final tile = (width - gap * (columns - 1)) / columns;
-      final wideCovers = widget.store.historyWideLayout;
+      final layout = widget.store.historyLayout;
       final now = DateTime.now();
       final periods = <WatchPeriod, List<WatchEntry>>{};
       for (final entry in view.shown) {
@@ -712,7 +713,6 @@ class _HistoryPageState extends State<HistoryPage> {
             .putIfAbsent(WatchPeriod.of(entry.updatedAt, now), () => [])
             .add(entry);
       }
-      final first = view.shown.firstOrNull;
       return CustomScrollView(
         slivers: [
           SliverPadding(
@@ -759,44 +759,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
               SliverPadding(
                 padding: EdgeInsets.symmetric(horizontal: inset),
-                sliver: SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    crossAxisSpacing: gap,
-                    mainAxisSpacing: runGap,
-                    mainAxisExtent: ProgressPoster.extentFor(
-                      context,
-                      tile,
-                      overlayCaption: true,
-                      coverAspect: wideCovers
-                          ? listCoverAspect
-                          : defaultCoverAspect,
-                    ),
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Focus(
-                      key: ValueKey(entry.drama.id),
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onKeyEvent: (_, event) =>
-                          wrapGridRow(index, columns, entries.length, event),
-                      child: EnterOnce(
-                        id: entry.drama.id,
-                        played: _entered,
-                        index: index,
-                        child: _poster(
-                          context,
-                          entry,
-                          tile,
-                          view.selection,
-                          focusNode: entry == first ? _firstPoster : null,
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                sliver: _periodPosters(context, view, entries, width, layout),
               ),
             ],
           SliverPadding(
@@ -811,11 +774,110 @@ class _HistoryPageState extends State<HistoryPage> {
     },
   );
 
+  Widget _periodPosters(
+    BuildContext context,
+    _View view,
+    List<WatchEntry> entries,
+    double width,
+    HistoryLayout layout,
+  ) {
+    final first = view.shown.first;
+    Widget poster(
+      BuildContext context,
+      int index,
+      double width,
+      double aspect, {
+      int titleMaxLines = 1,
+    }) {
+      final entry = entries[index];
+      return EnterOnce(
+        key: ValueKey(entry.drama.id),
+        id: entry.drama.id,
+        played: _entered,
+        index: index,
+        child: _poster(
+          context,
+          entry,
+          width,
+          view.selection,
+          coverAspect: aspect,
+          titleMaxLines: titleMaxLines,
+          focusNode: entry == first ? _firstPoster : null,
+        ),
+      );
+    }
+
+    if (layout == HistoryLayout.waterfall) {
+      const titleMaxLines = 3;
+      return ValueListenableBuilder<int>(
+        valueListenable: CoverAspectCache.revision,
+        builder: (context, _, _) {
+          final aspects = [
+            for (final entry in entries)
+              CoverAspectCache.of(entry.drama.id) ?? waterfallCoverAspect,
+          ];
+          return SliverWaterfall(
+            width: width,
+            columns: DramaSliverWaterfall.resolveColumns(width, 0),
+            itemCount: entries.length,
+            estimateHeight: (context, index, tile) => ProgressPoster.extentFor(
+              context,
+              tile,
+              overlayCaption: true,
+              coverAspect: aspects[index],
+              title: entries[index].drama.title,
+              titleMaxLines: titleMaxLines,
+            ),
+            itemBuilder: (context, index, tile) => poster(
+              context,
+              index,
+              tile,
+              aspects[index],
+              titleMaxLines: titleMaxLines,
+            ),
+          );
+        },
+      );
+    }
+
+    final wide = layout == HistoryLayout.wide;
+    final aspect = wide ? listCoverAspect : defaultCoverAspect;
+    final (columns, gap, runGap) = _grid(context, width, wide);
+    final tile = (width - gap * (columns - 1)) / columns;
+    return SliverGrid.builder(
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
+        crossAxisSpacing: gap,
+        mainAxisSpacing: runGap,
+        mainAxisExtent: ProgressPoster.extentFor(
+          context,
+          tile,
+          overlayCaption: true,
+          coverAspect: aspect,
+        ),
+      ),
+      itemCount: entries.length,
+      itemBuilder: (context, index) {
+        final child = poster(context, index, tile, aspect);
+        return Focus(
+          key: child.key,
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) =>
+              wrapGridRow(index, columns, entries.length, event),
+          child: child,
+        );
+      },
+    );
+  }
+
   Widget _poster(
     BuildContext context,
     WatchEntry entry,
     double width,
     Set<String>? selection, {
+    required double coverAspect,
+    required int titleMaxLines,
     FocusNode? focusNode,
   }) {
     final drama = entry.drama;
@@ -833,9 +895,8 @@ class _HistoryPageState extends State<HistoryPage> {
       progress: status.progress,
       caption: caption,
       overlayCaption: status.caption ?? short,
-      coverAspect: widget.store.historyWideLayout
-          ? listCoverAspect
-          : defaultCoverAspect,
+      coverAspect: coverAspect,
+      titleMaxLines: titleMaxLines,
       tag: SourceSite.byId(drama.source).name,
       selected: selection?.contains(drama.id),
       onTap: selection == null

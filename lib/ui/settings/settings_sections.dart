@@ -30,9 +30,10 @@ import 'backup_actions.dart';
 import 'boss_key_tile.dart';
 import 'crash_view.dart';
 import 'diary_view.dart';
+import 'player_bindings_settings.dart';
 import 'proxy_options.dart';
 import 'settings_rows.dart';
-import 'player_bindings_settings.dart';
+import 'source_proxy_panel.dart';
 import 'storage_view.dart';
 import 'webdav_card.dart';
 
@@ -115,25 +116,34 @@ class SettingsSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([store, editor]),
-    builder: (context, _) => group == SettingsGroup.appearance
-        ? AppearanceSettings(store: store, targetKeys: targetKeys)
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 12,
-            children: switch (group) {
-              SettingsGroup.playback => _playback(context),
-              SettingsGroup.danmaku => _danmaku(context),
-              SettingsGroup.bindings => [PlayerBindingsSettings(store: store)],
-              SettingsGroup.slacking => _slacking(context),
-              SettingsGroup.download => _download(context),
-              SettingsGroup.storage => _storage(),
-              SettingsGroup.backup => _backup(context),
-              SettingsGroup.proxy => _proxy(context),
-              SettingsGroup.users => [UsersView(store: store, open: open)],
-              SettingsGroup.diagnostics => _diagnostics(),
-              _ => const [],
-            },
-          ),
+    builder: (context, _) {
+      if (group == SettingsGroup.appearance) {
+        return AppearanceSettings(store: store, targetKeys: targetKeys);
+      }
+      if (group == SettingsGroup.proxy) {
+        return SourceProxyPanel(
+          editor: editor,
+          header: _proxy(context),
+          toolbarKey: _key('proxy.sources'),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: switch (group) {
+          SettingsGroup.playback => _playback(context),
+          SettingsGroup.danmaku => _danmaku(context),
+          SettingsGroup.bindings => [PlayerBindingsSettings(store: store)],
+          SettingsGroup.slacking => _slacking(context),
+          SettingsGroup.download => _download(context),
+          SettingsGroup.storage => _storage(),
+          SettingsGroup.backup => _backup(context),
+          SettingsGroup.users => [UsersView(store: store, open: open)],
+          SettingsGroup.diagnostics => _diagnostics(),
+          _ => const [],
+        },
+      );
+    },
   );
 
   Widget? _editorError() => switch (editor.error) {
@@ -932,7 +942,9 @@ class SettingsSection extends StatelessWidget {
             ),
             SwitchTile(
               title: tr('手动导出后删除 App 内副本'),
-              subtitle: canDownload ? tr('在已下载剧页「编辑」里点「导出」后删除') : _noDownload,
+              subtitle: canDownload
+                  ? tr('在「已下载」或剧集页的编辑模式中导出后删除')
+                  : _noDownload,
               value: store.deleteAfterManualExport,
               onChanged: canDownload
                   ? (value) => saveSetting(
@@ -1024,69 +1036,9 @@ class SettingsSection extends StatelessWidget {
             ),
         ],
       ),
-      if (settings != null) ..._sourceProxies(context, settings, editable),
+      if (settings != null && SourceSite.allValues.isNotEmpty)
+        _Note(tr('站源单独设置后，该站源的请求、播放与下载优先使用这里的方式')),
     ];
-  }
-
-  List<Widget> _sourceProxies(
-    BuildContext context,
-    ResourceSettings settings,
-    bool editable,
-  ) {
-    final groups = <String, String>{
-      for (final site in SourceSite.allValues) site.groupId: site.groupName,
-    };
-    if (groups.isEmpty) return const [];
-    return [
-      _Note(tr('站源单独设置后，该站源的请求、播放与下载优先使用这里的方式')),
-      SettingsCard(
-        children: [
-          for (final MapEntry(key: group, value: name) in groups.entries) ...[
-            ValueTile<String>(
-              title: name,
-              options: sourceProxyModes,
-              value: settings.sourceProxies[group]?.mode ?? 'follow',
-              onChanged: editable
-                  ? (value) => switch (value) {
-                      'manual' => _editSourceProxy(context, settings, group),
-                      'follow' => _saveResource(
-                        context,
-                        settings.withSourceProxy(group, null),
-                      ),
-                      _ => _saveResource(
-                        context,
-                        settings.withSourceProxy(group, SourceProxy(value)),
-                      ),
-                    }
-                  : null,
-            ),
-            if (settings.sourceProxies[group]?.mode == 'manual')
-              SettingsTile(
-                title: tr('{0} · 代理地址', [name]),
-                value: tr('已设置'),
-                enabled: editable,
-                onTap: () => _editSourceProxy(context, settings, group),
-              ),
-          ],
-        ],
-      ),
-    ];
-  }
-
-  Future<void> _editSourceProxy(
-    BuildContext context,
-    ResourceSettings settings,
-    String group,
-  ) async {
-    final address = await showProxyAddressDialog(
-      context,
-      initial: settings.sourceProxies[group]?.url ?? '',
-    );
-    if (address == null || !context.mounted) return;
-    await _saveResource(
-      context,
-      settings.withSourceProxy(group, SourceProxy('manual', address)),
-    );
   }
 
   Future<void> _editProxy(

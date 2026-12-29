@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../download_converter.dart';
+import '../../download_export.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
@@ -14,9 +16,14 @@ import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 
 class LinkParsePage extends StatefulWidget {
-  const LinkParsePage({super.key, required this.store});
+  const LinkParsePage({
+    super.key,
+    required this.store,
+    required this.converter,
+  });
 
   final LocalStore store;
+  final DownloadConverter converter;
 
   @override
   State<LinkParsePage> createState() => _LinkParsePageState();
@@ -66,12 +73,14 @@ class _LinkParsePageState extends State<LinkParsePage> {
 
   final _controller = TextEditingController();
   final _addedUrls = <String>{};
+  final _exportingUrls = <String>{};
   List<_LinkGroup> _groups = const [];
   List<String> _inputs = const [];
   bool _busy = false;
   bool _batchAdding = false;
   int _done = 0;
   String? _adding;
+  String? _choosingExport;
   String? _opening;
   String? _error;
   String _probed = '';
@@ -83,8 +92,13 @@ class _LinkParsePageState extends State<LinkParsePage> {
   int get _pendingCount => [
     for (final group in _groups)
       for (final media in group.candidates)
-        if (!media.live && !_addedUrls.contains(media.url)) media,
+        if (_canAdd(media)) media,
   ].length;
+
+  bool _canAdd(LinkMediaInfo media) =>
+      !media.live &&
+      !_addedUrls.contains(media.url) &&
+      !_exportingUrls.contains(media.url);
 
   @override
   void dispose() {
@@ -173,7 +187,7 @@ class _LinkParsePageState extends State<LinkParsePage> {
     final pending = [
       for (final group in _groups)
         for (final media in group.candidates)
-          if (!media.live && !_addedUrls.contains(media.url)) media,
+          if (_canAdd(media)) media,
     ];
     if (pending.isEmpty) return;
     final repository = AppScope.of(context).repository;
@@ -203,11 +217,7 @@ class _LinkParsePageState extends State<LinkParsePage> {
   }
 
   Future<void> _add(LinkMediaInfo media) async {
-    if (_busy ||
-        _batchAdding ||
-        _adding != null ||
-        media.live ||
-        _addedUrls.contains(media.url)) {
+    if (_busy || _batchAdding || _adding != null || !_canAdd(media)) {
       return;
     }
     setState(() {
@@ -229,6 +239,61 @@ class _LinkParsePageState extends State<LinkParsePage> {
       setState(() => _error = error.toString());
     } finally {
       if (mounted) setState(() => _adding = null);
+    }
+  }
+
+  Future<void> _cacheAndExport(LinkMediaInfo media) async {
+    if (_busy ||
+        _batchAdding ||
+        _adding == media.url ||
+        _choosingExport != null ||
+        _exportingUrls.contains(media.url)) {
+      return;
+    }
+    final converter = widget.converter;
+    final store = widget.store;
+    final epoch = store.profileEpoch;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() {
+      _exportingUrls.add(media.url);
+      _choosingExport = media.url;
+    });
+    try {
+      final destination = await chooseDownloadExportTarget();
+      if (destination == null || !mounted || epoch != store.profileEpoch) {
+        return;
+      }
+      setState(() => _choosingExport = null);
+      await converter.cacheAndExportLink(
+        media,
+        directory: destination.directory,
+      );
+      if (mounted) setState(() => _addedUrls.add(media.url));
+      if (messenger.mounted && epoch == store.profileEpoch) {
+        final directory = destination.directory;
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              directory == null
+                  ? tr('已导出到 Movies')
+                  : tr('已保存到 {0}', [directory]),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (messenger.mounted && epoch == store.profileEpoch) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(tr('缓存或导出失败：{0}', ['$error']))),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (_choosingExport == media.url) _choosingExport = null;
+          _exportingUrls.remove(media.url);
+        });
+      }
     }
   }
 
@@ -1007,6 +1072,7 @@ class _LinkParsePageState extends State<LinkParsePage> {
   Widget _candidateCard(LinkMediaInfo media, String input, ColorScheme colors) {
     final added = _addedUrls.contains(media.url);
     final adding = _adding == media.url;
+    final exporting = _exportingUrls.contains(media.url);
     final accent = media.isAudio
         ? colors.tertiary
         : media.live
@@ -1138,46 +1204,71 @@ class _LinkParsePageState extends State<LinkParsePage> {
               ),
             ],
             const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _busy || _batchAdding || _adding != null
-                      ? null
-                      : () => _play(media),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 19),
-                  label: Text(tr('播放')),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed:
-                      _busy ||
-                          _batchAdding ||
-                          _adding != null ||
-                          media.live ||
-                          added
-                      ? null
-                      : () => _add(media),
-                  icon: adding
-                      ? const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Icon(
-                          added
-                              ? Icons.check_rounded
-                              : Icons.download_rounded,
-                          size: 19,
-                        ),
-                  label: Text(
-                    adding
-                        ? tr('加入中')
-                        : added
-                        ? tr('已加入')
-                        : tr('下载'),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: _busy || _batchAdding || _adding != null
+                        ? null
+                        : () => _play(media),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 19),
+                    label: Text(tr('播放')),
                   ),
-                ),
-              ],
+                  FilledButton.icon(
+                    onPressed:
+                        _busy ||
+                            _batchAdding ||
+                            _adding != null ||
+                            !_canAdd(media)
+                        ? null
+                        : () => _add(media),
+                    icon: adding
+                        ? const SizedBox.square(
+                            dimension: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : Icon(
+                            added
+                                ? Icons.check_rounded
+                                : Icons.download_rounded,
+                            size: 19,
+                          ),
+                    label: Text(
+                      adding
+                          ? tr('加入中')
+                          : added
+                          ? tr('已加入')
+                          : tr('下载'),
+                    ),
+                  ),
+                  if (supportsDownloadExport && !media.live)
+                    FilledButton.tonalIcon(
+                      onPressed:
+                          _busy ||
+                              _batchAdding ||
+                              adding ||
+                              exporting ||
+                              _choosingExport != null ||
+                              !widget.store.canDownload
+                          ? null
+                          : () => _cacheAndExport(media),
+                      icon: exporting
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(
+                              Icons.drive_folder_upload_outlined,
+                              size: 19,
+                            ),
+                      label: Text(tr(exporting ? '缓存并导出中' : '缓存并导出')),
+                    ),
+                ],
+              ),
             ),
           ],
         ),

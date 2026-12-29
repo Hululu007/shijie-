@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../episode_download_selection.dart';
 import '../../local_store.dart';
 import '../../desktop_player_bindings.dart';
 import '../../models.dart';
@@ -49,7 +50,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   final _focus = FocusNode(debugLabel: 'player');
   final _surfaceKey = GlobalKey();
   final _hint = ValueNotifier('');
-  final _selected = <int>{};
+  EpisodeDownloadSelection? _downloadSelection;
   Timer? _hintTimer;
   late bool _wide = widget.store.playerWide;
   final _pip = PictureInPicture.instance;
@@ -64,13 +65,17 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     onFullscreen: () => unawaited(_toggleFullscreen()),
     onHint: _say,
   );
-  bool _selecting = false;
   bool _episodesSingleColumn = false;
   late final EpisodeDownloadMarks _downloadMarks;
 
   PlaybackSession get _playback => widget.handle.session;
   Drama get _drama => _playback.detail.drama;
   List<Episode> get _episodes => _playback.detail.episodes;
+  EpisodeDownloadSelection? get _selection =>
+      identical(_downloadSelection?.episodes, _episodes)
+      ? _downloadSelection
+      : null;
+  bool get _selecting => _selection != null;
   bool get _touch => widget.padFullscreen != null;
   bool get _fullscreen => widget.padFullscreen?.value ?? _windowFullscreen;
   bool get _desktopWindow => desktopPlatform && !_touch;
@@ -237,36 +242,31 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   void _startSelection() {
     setState(() {
-      _selecting = true;
-      _selected.clear();
+      _downloadSelection = EpisodeDownloadSelection(
+        _episodes,
+        routeName: _playback.activeEpisodeRoute?.name,
+        includeVip: widget.store.downloadPreferences.includeVip,
+        locked: _downloadMarks.locked,
+      );
     });
     _focus.requestFocus();
   }
 
   void _endSelection() {
-    setState(() {
-      _selecting = false;
-      _selected.clear();
-    });
+    setState(() => _downloadSelection = null);
     _focus.requestFocus();
   }
 
   void _marksChanged() {
     if (!mounted) return;
-    setState(() => _selected.removeWhere(_downloadMarks.locked));
+    setState(() => _selection?.removeLocked());
   }
 
-  List<int> get _selectable => [
-    for (var index = 0; index < _episodes.length; index++)
-      if (!_downloadMarks.locked(index)) index,
-  ];
-
-  bool get _allSelected =>
-      _selectable.isNotEmpty && _selectable.every(_selected.contains);
-
   void _download() {
+    final selection = _selection;
+    if (selection == null) return;
     final episodes = [
-      for (final index in _selected.toList()..sort()) _episodes[index],
+      for (final index in selection.selectedIndexes) _episodes[index],
     ];
     _endSelection();
     unawaited(
@@ -449,6 +449,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
 
   Widget _header() {
     final colors = Theme.of(context).colorScheme;
+    final selection = _selection;
     return SizedBox(
       height: 64,
       child: Padding(
@@ -472,22 +473,18 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            if (_selecting) ...[
+            if (selection != null) ...[
               Text(
-                tr('已选 {0} 集', [_selected.length]),
+                tr('已选 {0} 集', [selection.count]),
                 style: TextStyle(fontSize: 14, color: colors.onSurfaceVariant),
               ),
               TextButton(onPressed: _endSelection, child: Text(tr('取消'))),
               TextButton(
-                onPressed: () => setState(() {
-                  _allSelected ? _selected.clear() : _selected.addAll(_selectable);
-                }),
-                child: Text(
-                  _allSelected ? tr('取消全选') : tr('全选'),
-                ),
+                onPressed: () => setState(selection.toggleAll),
+                child: Text(selection.allSelected ? tr('取消全选') : tr('全选')),
               ),
               FilledButton.icon(
-                onPressed: _selected.isEmpty ? null : _download,
+                onPressed: selection.count == 0 ? null : _download,
                 icon: const Icon(Icons.download_rounded, size: 18),
                 label: Text(tr('下载')),
               ),
@@ -549,8 +546,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     episodes: _episodes,
     singleColumn: _episodesSingleColumn,
     current: _playback.index,
-    selecting: _selecting,
-    selected: _selected,
+    selection: _selection,
     downloaded: _downloadMarks.downloaded,
     downloading: _downloadMarks.downloading,
     onSelectionChanged: () => setState(() {}),

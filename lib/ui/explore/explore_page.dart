@@ -750,7 +750,7 @@ class ExplorePageState extends State<ExplorePage> {
     for (final drama in items.take(30)) {
       if (drama.title.length > longest) longest = drama.title.length;
     }
-    return (longest / perLine).ceil().clamp(1, 3);
+    return (longest / perLine).ceil().clamp(1, ExploreLayout.maxAutoTitleLines);
   }
 
   int _resolvedGridTitleLines(
@@ -787,7 +787,8 @@ class ExplorePageState extends State<ExplorePage> {
       options: [
         ChoiceOption(_autoTitleLinesChoice, _titleLinesLabel(null)),
         ChoiceOption(0, tr('隐藏')),
-        for (var n = 1; n <= 4; n++) ChoiceOption(n, _titleLinesLabel(n)),
+        for (var n = 1; n <= ExploreLayout.maxManualTitleLines; n++)
+          ChoiceOption(n, _titleLinesLabel(n)),
       ],
       selected: current ?? _autoTitleLinesChoice,
       grid: ChoiceGrid.sources,

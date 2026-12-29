@@ -130,22 +130,30 @@ class _PosterButtonState extends State<_PosterButton> {
   }
 }
 
-Widget _line(BuildContext context, String text, TextStyle style, int lines) =>
-    Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: SizedBox(
-        height:
-            MediaQuery.textScalerOf(context).scale(style.fontSize!) *
-            style.height! *
-            lines,
-        child: Text(
-          text,
-          maxLines: lines,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        ),
-      ),
-    );
+const _lineInset = 2.0;
+
+Widget _line(
+  BuildContext context,
+  String text,
+  TextStyle style,
+  int lines, {
+  bool fixedHeight = true,
+}) => Padding(
+  padding: const EdgeInsets.symmetric(horizontal: _lineInset),
+  child: SizedBox(
+    height: fixedHeight
+        ? MediaQuery.textScalerOf(context).scale(style.fontSize!) *
+              style.height! *
+              lines
+        : null,
+    child: Text(
+      text,
+      maxLines: lines,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    ),
+  ),
+);
 
 class DramaTile extends StatelessWidget {
   const DramaTile({
@@ -283,6 +291,7 @@ class ProgressPoster extends StatelessWidget {
     this.selected,
     this.badge,
     this.coverAspect = defaultCoverAspect,
+    this.titleMaxLines = 1,
   });
   final Drama drama;
   final double? progress;
@@ -296,20 +305,38 @@ class ProgressPoster extends StatelessWidget {
   final double width;
   final bool? selected;
   final double coverAspect;
+  final int titleMaxLines;
 
   static double extentFor(
     BuildContext context,
     double width, {
     bool overlayCaption = false,
     double coverAspect = defaultCoverAspect,
+    String? title,
+    int titleMaxLines = 1,
   }) {
     final scaler = MediaQuery.textScalerOf(context);
     final television = AppScope.of(context).television;
-    final title = scaler.scale(television ? 15 : 14) * 1.3;
+    final titleStyle = DramaTile.titleStyle(context);
+    var titleHeight = scaler.scale(titleStyle.fontSize!) * titleStyle.height!;
+    if (title != null && titleMaxLines > 1) {
+      final defaults = DefaultTextStyle.of(context);
+      final painter = TextPainter(
+        text: TextSpan(text: title, style: defaults.style.merge(titleStyle)),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+        locale: Localizations.maybeLocaleOf(context),
+        textHeightBehavior: defaults.textHeightBehavior,
+        maxLines: titleMaxLines,
+        ellipsis: '…',
+      )..layout(maxWidth: (width - _lineInset * 2).clamp(0.0, width));
+      titleHeight = painter.height;
+      painter.dispose();
+    }
     final caption = scaler.scale(television ? 13 : 12) * 1.3;
     return (width / coverAspect +
             8 +
-            title +
+            titleHeight +
             (overlayCaption ? 0 : 2 + caption))
         .ceilToDouble();
   }
@@ -520,12 +547,9 @@ class ProgressPoster extends StatelessWidget {
           _line(
             context,
             drama.title,
-            TextStyle(
-              fontSize: television ? 15 : 14,
-              fontWeight: FontWeight.w600,
-              height: 1.3,
-            ),
-            1,
+            DramaTile.titleStyle(context),
+            titleMaxLines,
+            fixedHeight: titleMaxLines == 1,
           ),
           if (overlay == null || overlay.isEmpty) ...[
             const SizedBox(height: 2),

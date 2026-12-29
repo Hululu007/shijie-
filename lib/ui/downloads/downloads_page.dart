@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../download_collections.dart';
 import '../../download_converter.dart';
+import '../../download_export.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../merge_queue.dart';
@@ -292,7 +293,17 @@ class _DownloadsPageState extends State<DownloadsPage>
         },
         child: AppScope.formFactorOf(context) == FormFactor.phone
             ? _phone(context, view, swiped)
-            : _wide(context, view, swiped),
+            : _wide(
+                context,
+                view,
+                swiped,
+                bottomActions:
+                    view.selection != null &&
+                    _downloadedTab &&
+                    supportsDownloadExport &&
+                    MediaQuery.sizeOf(context).width <
+                        720 * MediaQuery.textScalerOf(context).scale(14) / 14,
+              ),
       );
     },
   );
@@ -490,6 +501,29 @@ class _DownloadsPageState extends State<DownloadsPage>
     });
   }
 
+  Future<void> _exportSelected(_View view) async {
+    if (_busy) return;
+    final selection = _selection;
+    final jobs = [
+      for (final item in view.downloaded)
+        if (view.selection!.contains(item.drama.id)) ...item.episodes,
+    ];
+    if (jobs.isEmpty) return;
+    setState(() => _busy = true);
+    try {
+      final result = await exportDownloadedEpisodes(
+        context,
+        widget.downloads,
+        jobs,
+      );
+      if (mounted && result != null && identical(_selection, selection)) {
+        setState(() => _selection = null);
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _removeSelected(_View view) async {
     final items = [
       for (final item in view.downloaded)
@@ -513,9 +547,17 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (mounted) setState(() => _selection = null);
   }
 
-  List<Widget> _selectionActions(_View view) => _downloadedTab
-      ? [_mergeSelectedButton(view), _removeSelectedButton(view)]
-      : [_restartSelectedButton(view), _cancelButton(view)];
+  List<Widget> _selectionActions(_View view, {bool compact = false}) {
+    if (!_downloadedTab) {
+      return [_restartSelectedButton(view), _cancelButton(view)];
+    }
+    final narrow = compact && supportsDownloadExport;
+    return [
+      _mergeSelectedButton(view, compact: narrow),
+      if (supportsDownloadExport) _exportSelectedButton(view, compact: narrow),
+      _removeSelectedButton(view, compact: narrow),
+    ];
+  }
 
   Widget _restartSelectedButton(_View view) {
     final selection = view.selection!;
@@ -551,7 +593,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (mounted) setState(() => _selection = null);
   }
 
-  Widget _removeSelectedButton(_View view) {
+  Widget _removeSelectedButton(_View view, {required bool compact}) {
     final colors = Theme.of(context).colorScheme;
     final selection = view.selection!;
     return FocusRing(
@@ -560,31 +602,57 @@ class _DownloadsPageState extends State<DownloadsPage>
         style: FilledButton.styleFrom(
           backgroundColor: colors.error,
           foregroundColor: colors.onError,
+          padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : null,
         ),
         onPressed: selection.isEmpty || _busy
             ? null
             : () => _removeSelected(view),
         icon: const Icon(Icons.delete_outline_rounded, size: 18),
-        label: Text(tr('删除')),
+        label: Text(tr('删除'), maxLines: 1, overflow: TextOverflow.ellipsis),
       ),
     );
   }
 
-  Widget _mergeSelectedButton(_View view) {
+  Widget _mergeSelectedButton(_View view, {required bool compact}) {
     final selection = view.selection!;
     return FocusRing(
       radius: 20,
       child: FilledButton.icon(
+        style: compact
+            ? FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+              )
+            : null,
         onPressed: selection.isEmpty || _busy
             ? null
             : () => _mergeSelected(view),
         icon: const Icon(Icons.merge_rounded, size: 18),
         label: Text(
-          selection.isEmpty ? tr('合并') : tr('各自合并 {0} 部', [selection.length]),
+          compact || selection.isEmpty
+              ? tr('合并')
+              : tr('各自合并 {0} 部', [selection.length]),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
       ),
     );
   }
+
+  Widget _exportSelectedButton(_View view, {required bool compact}) => FocusRing(
+    radius: 20,
+    child: FilledButton.tonalIcon(
+      style: compact
+          ? FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+            )
+          : null,
+      onPressed: view.selection!.isEmpty || _busy
+          ? null
+          : () => _exportSelected(view),
+      icon: const Icon(Icons.drive_folder_upload_outlined, size: 18),
+      label: Text(tr('导出'), maxLines: 1, overflow: TextOverflow.ellipsis),
+    ),
+  );
 
   Widget _selectAll(_View view) {
     final all = _downloadedTab
@@ -712,28 +780,35 @@ class _DownloadsPageState extends State<DownloadsPage>
         bottom: false,
         child: body,
       ),
-      bottomNavigationBar: selection == null
-          ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(
-                  height: 48,
-                  child: Row(
-                    spacing: 12,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final action in _selectionActions(view))
-                        Expanded(child: action),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+      bottomNavigationBar: selection == null ? null : _selectionBar(view),
     );
   }
 
-  Widget _wide(BuildContext context, _View view, Widget body) => Scaffold(
+  Widget _selectionBar(_View view) => SafeArea(
+    top: false,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          spacing: 12,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final action in _selectionActions(view, compact: true))
+              Expanded(child: action),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _wide(
+    BuildContext context,
+    _View view,
+    Widget body, {
+    required bool bottomActions,
+  }) => Scaffold(
+    bottomNavigationBar: bottomActions ? _selectionBar(view) : null,
     body: SafeArea(
       bottom: false,
       child: Column(
@@ -801,7 +876,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                               spacing: 8,
                               children: [
                                 _selectAll(view),
-                                ..._selectionActions(view),
+                                if (!bottomActions) ..._selectionActions(view),
                                 _textButton(
                                   tr('完成'),
                                   () => setState(() => _selection = null),

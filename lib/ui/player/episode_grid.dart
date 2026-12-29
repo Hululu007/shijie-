@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../episode_download_selection.dart';
 import '../../episode_routes.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
@@ -20,10 +21,10 @@ class EpisodeGrid extends StatefulWidget {
     super.key,
     required this.episodes,
     required this.current,
-    required this.selecting,
-    required this.selected,
-    required this.onSelectionChanged,
     required this.onPick,
+    this.selection,
+    this.selectionEnabled = true,
+    this.onSelectionChanged,
     this.touch = false,
     this.singleColumn = false,
     this.header,
@@ -35,9 +36,9 @@ class EpisodeGrid extends StatefulWidget {
   });
   final List<Episode> episodes;
   final int current;
-  final bool selecting;
-  final Set<int> selected;
-  final VoidCallback onSelectionChanged;
+  final EpisodeDownloadSelection? selection;
+  final bool selectionEnabled;
+  final VoidCallback? onSelectionChanged;
   final ValueChanged<int> onPick;
   final bool touch;
   final bool singleColumn;
@@ -72,12 +73,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   String _selectedRoute = '';
 
   List<Episode> get _episodes => widget.episodes;
-  Set<int> get _selected => widget.selected;
+  bool get _canSelect => widget.selection != null && widget.selectionEnabled;
   bool _locked(int index) =>
       widget.downloaded.contains(index) || widget.downloading.contains(index);
 
   (List<EpisodeRoute>, String, List<RouteEntry>) _resolveEntries() {
-    final routes = extractDetailRoutes(_episodes);
+    final routes = widget.selection?.routes ?? extractDetailRoutes(_episodes);
     if (routes.length < 2) {
       return (
         const [],
@@ -95,7 +96,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         ],
       );
     }
-    var routeName = _selectedRoute;
+    var routeName = widget.selection?.routeName ?? _selectedRoute;
     if (!routes.any((r) => r.name == routeName)) {
       final matched = routes
           .where((r) => r.entries.any((e) => e.index == widget.current))
@@ -109,7 +110,9 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   @override
   void didUpdateWidget(EpisodeGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.selecting || oldWidget.singleColumn != widget.singleColumn) {
+    if (!_canSelect ||
+        oldWidget.selection != widget.selection ||
+        oldWidget.singleColumn != widget.singleColumn) {
       _dragEnd();
     }
     if (oldWidget.singleColumn != widget.singleColumn) _revealed = -1;
@@ -163,32 +166,26 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   void _mark(int index) {
     final adds = _dragAdds;
-    if (adds == null) return;
+    final selection = widget.selection;
+    if (adds == null || selection == null) return;
     final first = index < _dragAnchor ? index : _dragAnchor;
     final last = index < _dragAnchor ? _dragAnchor : index;
-    final range = [
-      for (var item = first; item <= last; item++)
-        if (!_locked(item)) item,
-    ];
-    _selected
-      ..clear()
-      ..addAll(_dragBase);
-    adds ? _selected.addAll(range) : _selected.removeAll(range);
-    widget.onSelectionChanged();
+    selection.selectRange(first, last, _dragBase, add: adds);
+    widget.onSelectionChanged?.call();
   }
 
   void _toggle(int index) {
-    if (_locked(index)) return;
-    if (!_selected.remove(index)) _selected.add(index);
-    widget.onSelectionChanged();
+    widget.selection?.toggle(index);
+    widget.onSelectionChanged?.call();
   }
 
   void _dragStart(Offset point) {
+    final selection = widget.selection!;
     final index = _hit(point, exact: true);
     if (index == null) return;
-    _dragAdds = !_selected.contains(index);
+    _dragAdds = !selection.contains(index);
     _dragAnchor = index;
-    _dragBase = Set.of(_selected);
+    _dragBase = selection.selectedIndexes.toSet();
     _dragPoint = point;
     if (!_locked(index)) _mark(index);
   }
@@ -325,7 +322,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
           (_) => _reveal(animate: animate),
         );
       }
-      final selecting = widget.selecting;
+      final selection = widget.selection;
       final rows = SliverFixedExtentList(
         itemExtent: _rowExtent,
         delegate: SliverChildBuilderDelegate(
@@ -357,19 +354,17 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                               singleColumn: widget.singleColumn,
                               current: index == widget.current,
                               watched: index < widget.current,
-                              selected: selecting
-                                  ? _selected.contains(index)
-                                  : null,
+                              selected: selection?.contains(index),
                               marker: widget.downloaded.contains(index)
                                   ? Icons.check_rounded
                                   : widget.downloading.contains(index)
                                   ? Icons.arrow_downward_rounded
                                   : null,
-                              onPressed: selecting && _locked(index)
-                                  ? null
-                                  : !selecting
+                              onPressed: selection == null
                                   ? () => widget.onPick(index)
-                                  : widget.touch
+                                  : _canSelect &&
+                                        !_locked(index) &&
+                                        widget.touch
                                   ? () => _toggle(index)
                                   : null,
                             );
@@ -417,15 +412,24 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                               : route.name,
                         ),
                         selected: selected,
-                        onSelected: (_) {
-                          setState(() {
-                            _selectedRoute = route.name;
-                            _activeRange = 0;
-                          });
-                          if (!widget.selecting) {
-                            widget.onRoutePicked?.call(route.name);
-                          }
-                        },
+                        onSelected: !widget.selectionEnabled
+                            ? null
+                            : (_) {
+                                _dragEnd();
+                                setState(() {
+                                  _activeRange = 0;
+                                  if (selection == null) {
+                                    _selectedRoute = route.name;
+                                  } else {
+                                    selection.selectRoute(route.name);
+                                  }
+                                });
+                                if (selection == null) {
+                                  widget.onRoutePicked?.call(route.name);
+                                } else {
+                                  widget.onSelectionChanged?.call();
+                                }
+                              },
                       );
                     },
                   ),
@@ -460,22 +464,22 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       if (widget.touch) {
         return GestureDetector(
           dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: selecting
+          onHorizontalDragStart: _canSelect
               ? (details) => _dragStart(details.localPosition)
               : null,
-          onHorizontalDragUpdate: selecting
+          onHorizontalDragUpdate: _canSelect
               ? (details) => _dragMove(details.localPosition)
               : null,
-          onHorizontalDragEnd: selecting ? (_) => _dragEnd() : null,
-          onHorizontalDragCancel: selecting ? _dragEnd : null,
+          onHorizontalDragEnd: _canSelect ? (_) => _dragEnd() : null,
+          onHorizontalDragCancel: _canSelect ? _dragEnd : null,
           child: list,
         );
       }
       return Listener(
-        onPointerDown: selecting
+        onPointerDown: _canSelect
             ? (event) => _dragStart(event.localPosition)
             : null,
-        onPointerMove: selecting
+        onPointerMove: _canSelect
             ? (event) => _dragMove(event.localPosition)
             : null,
         onPointerUp: (_) => _dragEnd(),

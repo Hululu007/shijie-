@@ -98,8 +98,10 @@ class MinePage extends StatelessWidget {
   void _openLive(BuildContext context) =>
       openPage<void>(context, (_) => LivePage(store: store));
 
-  void _openLinkParse(BuildContext context) =>
-      openPage<void>(context, (_) => LinkParsePage(store: store));
+  void _openLinkParse(BuildContext context) => openPage<void>(
+    context,
+    (_) => LinkParsePage(store: store, converter: converter),
+  );
 
   bool get _liveAvailable => store.sources.any((site) => site.live);
 

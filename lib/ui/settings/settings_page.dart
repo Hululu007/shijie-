@@ -69,6 +69,25 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
 Future<void> openProxySettings(BuildContext context, LocalStore store) =>
     openPage<void>(context, (_) => _ProxySettingsPage(store: store));
 
+Widget _sectionBody(SettingsSection section, {EdgeInsets? panePadding}) {
+  final padding = panePadding ?? const EdgeInsets.fromLTRB(16, 4, 16, 16);
+  final content = panePadding == null
+      ? section
+      : Align(
+          alignment: Alignment.topLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: section,
+          ),
+        );
+  if (section.group == SettingsGroup.proxy) {
+    return Padding(padding: padding, child: content);
+  }
+  return panePadding == null
+      ? ListView(padding: padding, children: [content])
+      : SingleChildScrollView(padding: padding, child: content);
+}
+
 class _ProxySettingsPage extends StatefulWidget {
   const _ProxySettingsPage({required this.store});
   final LocalStore store;
@@ -99,16 +118,13 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(SettingsGroup.proxy.label)),
     body: OperationBackdrop(
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        children: [
-          SettingsSection(
-            group: SettingsGroup.proxy,
-            store: widget.store,
-            editor: _editor!,
-            open: (title, body) => _openFullPage(context, title, body),
-          ),
-        ],
+      child: _sectionBody(
+        SettingsSection(
+          group: SettingsGroup.proxy,
+          store: widget.store,
+          editor: _editor!,
+          open: (title, body) => _openFullPage(context, title, body),
+        ),
       ),
     ),
   );
@@ -467,6 +483,12 @@ class _SettingsPageState extends State<SettingsPage> {
       terms: ['socks', 'proxy address'],
     ),
     _SettingsSearchTarget(
+      id: 'proxy.sources',
+      group: SettingsGroup.proxy,
+      label: '站源代理',
+      terms: ['模块代理', '批量设置代理', 'source proxy', 'module proxy'],
+    ),
+    _SettingsSearchTarget(
       id: 'diagnostics.playbackLog',
       group: SettingsGroup.diagnostics,
       label: '播放调试日记',
@@ -533,13 +555,13 @@ class _SettingsPageState extends State<SettingsPage> {
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
       SettingsGroup.backup => tr('本地备份与恢复、WebDAV 网盘备份'),
-      SettingsGroup.proxy => tr('连接方式、代理地址'),
+      SettingsGroup.proxy => tr('连接方式、代理地址、站源代理'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
       SettingsGroup.diagnostics => tr('播放调试日记、备份与恢复'),
     };
   }
 
-  Widget _section(SettingsGroup group) {
+  SettingsSection _section(SettingsGroup group) {
     for (final target in _searchTargets) {
       _targetKey(target.id);
     }
@@ -821,10 +843,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 (_) => _revealTarget(target),
               );
             }
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              children: [_section(group)],
-            );
+            return _sectionBody(_section(group));
           },
         ),
       ),
@@ -991,15 +1010,9 @@ class _SettingsPageState extends State<SettingsPage> {
     final subpage = _subpage;
     final top = television ? 27.0 : 20.0;
     final right = television ? televisionInset : 24.0;
-    final content = SingleChildScrollView(
-      padding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
-      child: Align(
-        alignment: Alignment.topLeft,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
-          child: _section(_group),
-        ),
-      ),
+    final content = _sectionBody(
+      _section(_group),
+      panePadding: EdgeInsets.fromLTRB(24, 8, right, television ? 27 : 32),
     );
     return Stack(
       fit: StackFit.expand,

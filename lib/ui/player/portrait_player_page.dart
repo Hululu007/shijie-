@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
 import '../../app_language.dart';
+import '../../episode_download_selection.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
@@ -1423,12 +1424,15 @@ class EpisodeSheet extends StatefulWidget {
 }
 
 class _EpisodeSheetState extends State<EpisodeSheet> {
-  final _selected = <int>{};
-  bool _selecting = false;
+  EpisodeDownloadSelection? _downloadSelection;
   late bool _episodesSingleColumn = widget.initialSingleColumn;
   late final EpisodeDownloadMarks _downloadMarks;
 
   PlaybackSession get _session => widget.session;
+  EpisodeDownloadSelection? get _selection =>
+      identical(_downloadSelection?.episodes, _session.detail.episodes)
+      ? _downloadSelection
+      : null;
 
   @override
   void initState() {
@@ -1446,27 +1450,33 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
 
   void _marksChanged() {
     if (!mounted) return;
-    setState(() => _selected.removeWhere(_downloadMarks.locked));
+    setState(() => _selection?.removeLocked());
   }
 
-  List<int> get _selectable => [
-    for (var index = 0; index < _session.detail.episodes.length; index++)
-      if (!_downloadMarks.locked(index)) index,
-  ];
-
   void _select(bool selecting) => setState(() {
-    _selecting = selecting;
-    _selected.clear();
+    _downloadSelection = selecting
+        ? EpisodeDownloadSelection(
+            _session.detail.episodes,
+            routeName: _session.activeEpisodeRoute?.name,
+            includeVip: _session.store.downloadPreferences.includeVip,
+            locked: _downloadMarks.locked,
+          )
+        : null;
   });
+
+  void _download() {
+    final indexes = _selection?.selectedIndexes;
+    if (indexes == null || indexes.isEmpty) return;
+    Navigator.pop(context);
+    widget.onDownload(indexes);
+  }
 
   @override
   Widget build(BuildContext context) {
-    final episodes = _session.detail.episodes;
     _downloadMarks.watch(_session.detail);
-    final all =
-        _selectable.isNotEmpty && _selectable.every(_selected.contains);
+    final selection = _selection;
     return PopScope(
-      canPop: !_selecting,
+      canPop: selection == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _select(false);
       },
@@ -1474,11 +1484,11 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SheetHeader(
-            children: _selecting
+            children: selection != null
                 ? [
                     Expanded(
                       child: Text(
-                        tr('已选 {0} 集', [_selected.length]),
+                        tr('已选 {0} 集', [selection.count]),
                         style: sheetTitle,
                       ),
                     ),
@@ -1487,21 +1497,13 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                       child: Text(tr('取消')),
                     ),
                     TextButton(
-                      onPressed: () => setState(() {
-                        all
-                            ? _selected.clear()
-                            : _selected.addAll(_selectable);
-                      }),
-                      child: Text(all ? tr('取消全选') : tr('全选')),
+                      onPressed: () => setState(selection.toggleAll),
+                      child: Text(
+                        selection.allSelected ? tr('取消全选') : tr('全选'),
+                      ),
                     ),
                     FilledButton(
-                      onPressed: _selected.isEmpty
-                          ? null
-                          : () {
-                              final indexes = _selected.toList()..sort();
-                              Navigator.pop(context);
-                              widget.onDownload(indexes);
-                            },
+                      onPressed: selection.count == 0 ? null : _download,
                       child: Text(tr('下载')),
                     ),
                   ]
@@ -1533,13 +1535,12 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
             child: ListenableBuilder(
               listenable: _session,
               builder: (context, _) => EpisodeGrid(
-                header: !_selecting && _session.detail.seasons.isNotEmpty
+                header: _selection == null && _session.detail.seasons.isNotEmpty
                     ? _seasonBar(context)
                     : null,
-                episodes: episodes,
+                episodes: _session.detail.episodes,
                 current: _session.index,
-                selecting: _selecting,
-                selected: _selected,
+                selection: _selection,
                 downloaded: _downloadMarks.downloaded,
                 downloading: _downloadMarks.downloading,
                 touch: true,
@@ -1549,17 +1550,15 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                   Navigator.pop(context);
                   unawaited(_session.pickEpisode(index));
                 },
-                onRoutePicked: _selecting
-                    ? null
-                    : (route) async {
-                        if (await _session.changeEpisodeRoute(route) ||
-                            !context.mounted) {
-                          return;
-                        }
-                        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                          SnackBar(content: Text(tr('这条线路缺少当前分集，可从列表选择其他集'))),
-                        );
-                      },
+                onRoutePicked: (route) async {
+                  if (await _session.changeEpisodeRoute(route) ||
+                      !context.mounted) {
+                    return;
+                  }
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(content: Text(tr('这条线路缺少当前分集，可从列表选择其他集'))),
+                  );
+                },
               ),
             ),
           ),

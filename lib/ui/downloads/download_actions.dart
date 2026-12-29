@@ -1,9 +1,18 @@
+import 'dart:async';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../app_device.dart';
 import '../../app_language.dart';
+import '../../core_bridge.dart';
 import '../../download_collections.dart';
+import '../../download_export.dart';
+import '../../download_merge.dart';
+import '../../download_overview.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../platform_capabilities.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 
@@ -15,6 +24,114 @@ String formatBytes(int bytes) => bytes >= 1 << 30
 
 void showMessage(BuildContext context, String text) =>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+Future<({String? directory})?> chooseDownloadExportTarget() async {
+  if (PlatformCapabilities.directoryExport) {
+    final directory = await FilePicker.getDirectoryPath(
+      dialogTitle: tr('选择 MP4 保存文件夹'),
+    );
+    return directory == null ? null : (directory: directory);
+  }
+  if (!await AppDevice.requestVideoExport()) {
+    throw AppFailure(tr('未获得存储权限，无法导出'));
+  }
+  return (directory: null);
+}
+
+Future<({int succeeded, bool delete})?> exportDownloadedEpisodes(
+  BuildContext context,
+  DownloadOverview downloads,
+  List<DownloadJob> jobs,
+) async {
+  if (jobs.isEmpty || !supportsDownloadExport || !downloads.available) {
+    return null;
+  }
+  final navigator = Navigator.of(context, rootNavigator: true);
+  final store = downloads.store;
+  final profileEpoch = store.profileEpoch;
+  final saveToDirectory = PlatformCapabilities.directoryExport;
+  bool canExport() => downloads.available && profileEpoch == store.profileEpoch;
+
+  try {
+    final destination = await chooseDownloadExportTarget();
+    if (destination == null || !context.mounted || !canExport()) return null;
+    final directory = destination.directory;
+    final delete = !saveToDirectory && store.deleteAfterManualExport;
+    final exported = ValueNotifier(0);
+    var stopped = false;
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: Text(saveToDirectory ? tr('另存 MP4') : tr('导出到 Movies')),
+          content: ValueListenableBuilder(
+            valueListenable: exported,
+            builder: (context, count, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                Text(tr('已导出 {0} / {1} 集', [count, jobs.length])),
+                LinearProgressIndicator(value: count / jobs.length),
+              ],
+            ),
+          ),
+          actions: [
+            if (saveToDirectory && jobs.length > 1)
+              TextButton(
+                onPressed: () => stopped = true,
+                child: Text(tr('停止')),
+              ),
+          ],
+        ),
+      ),
+    );
+    unawaited(navigator.push(dialog));
+    final failures = <String>[];
+    var succeeded = 0;
+    try {
+      for (final job in jobs) {
+        if (stopped || !context.mounted || !canExport()) break;
+        try {
+          await exportDownload(
+            downloads.repository,
+            job,
+            delete: delete,
+            directory: directory,
+          );
+          succeeded++;
+          exported.value = succeeded;
+        } catch (error) {
+          failures.add('$error');
+        }
+      }
+    } finally {
+      if (dialog.isActive) navigator.removeRoute(dialog);
+      exported.dispose();
+    }
+    await downloads.refresh();
+    if (!context.mounted || !canExport()) return null;
+    final title = jobs.first.drama.title;
+    showMessage(
+      context,
+      failures.isNotEmpty
+          ? tr('{0} 集未能导出：{1}', [failures.length, failures.first])
+          : stopped && succeeded < jobs.length
+          ? tr('已停止，已导出 {0} 集', [succeeded])
+          : directory != null
+          ? tr('已保存到 {0}', [directory])
+          : jobs.every((job) => job.drama.title == title)
+          ? tr('已导出到 Movies/{0}', [safeFileName(title)])
+          : tr('已导出到 Movies'),
+    );
+    return (succeeded: succeeded, delete: delete);
+  } catch (error) {
+    if (context.mounted && canExport()) showMessage(context, '$error');
+    return null;
+  }
+}
 
 Future<bool> downloadEpisodes(
   BuildContext context,

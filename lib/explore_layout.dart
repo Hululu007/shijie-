@@ -9,6 +9,9 @@ enum ExploreLayout {
   waterfall,
   textOnly;
 
+  static const maxManualTitleLines = 4;
+  static const maxAutoTitleLines = 3;
+
   /// 解析存储值；未知值回落到网格。
   static ExploreLayout byName(Object? value) => switch (value) {
     final String name => values.firstWhere(

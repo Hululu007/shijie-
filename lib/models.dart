@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'app_language.dart';
 
 const hongguoSourceId = 'hongguo';
@@ -851,6 +853,10 @@ class LinkMediaInfo {
   final String page;
   final int size;
   final bool live;
+  String get downloadDramaId {
+    final digest = sha256.convert(utf8.encode(url.trim())).toString();
+    return '$linkSourceId:${digest.substring(0, 32)}';
+  }
   bool get isHls => kind == 'hls' || ext == 'm3u8';
   bool get isAudio => const {
     'mp3',

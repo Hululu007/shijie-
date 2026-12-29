@@ -21,8 +21,19 @@ class _ConvertingRepository extends FakeRepository {
   final finishedDurations = <String, int>{};
   final cachedDanmaku = <(String, int)>[];
   final failingBegins = <String>{};
+  final startedLinks = <String>[];
   bool failDanmakuCache = false;
+  DownloadJob? linkDownload;
   String? localFile;
+
+  @override
+  Future<int> startLinkDownload(LinkMediaInfo media) async {
+    startedLinks.add(media.url);
+    final job = linkDownload;
+    if (job == null) return 0;
+    jobs = [...jobs!, job];
+    return 1;
+  }
 
   @override
   Future<PlaybackPlan?> localPlayback(Drama drama, Episode episode) async {
@@ -353,6 +364,100 @@ void main() {
       expect(await Directory(unavailable).exists(), isFalse);
     },
     skip: !Platform.isWindows,
+  );
+
+  test(
+    'exports a link after conversion and reuses an existing cache',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final root = await Directory.systemTemp.createTemp('shijie-link-export-');
+      addTearDown(() => root.delete(recursive: true));
+      final source = await File(
+        path.join(root.path, 'media.mp4'),
+      ).writeAsString('MP4');
+      final destination = await Directory(
+        path.join(root.path, 'exports'),
+      ).create();
+      final automatic = await Directory(
+        path.join(root.path, 'automatic'),
+      ).create();
+      const media = LinkMediaInfo(url: 'https://example.test/video.mp4');
+      final link = drama(
+        '5fd11bb4487c67cf8cf38b8e48e4e288',
+        source: linkSourceId,
+        title: 'Link video',
+        episodes: 1,
+      );
+      final repository = _ConvertingRepository()
+        ..jobs = []
+        ..linkDownload = downloadJob(link, 1, state: 'queued')
+        ..localFile = source.path;
+      final executor = _Executor();
+      final (overview, converter) = await start(repository, executor);
+      await overview.store.setWindowsAutoExport(
+        true,
+        directory: automatic.path,
+      );
+
+      final exporting = converter.cacheAndExportLink(
+        media,
+        directory: destination.path,
+      );
+      await pumpEventQueue();
+      expect(repository.startedLinks, [media.url]);
+      expect(await destination.list().isEmpty, isTrue);
+
+      repository.jobs = [downloadJob(link, 1, state: 'converting')];
+      await overview.refresh();
+      await pumpEventQueue();
+      executor.finish();
+      await exporting;
+
+      final name = exportFileName(link.title, 1, 1);
+      expect(
+        await File(path.join(destination.path, name)).readAsString(),
+        'MP4',
+      );
+      expect(await automatic.list().isEmpty, isTrue);
+      expect(repository.controls, isEmpty);
+      await converter.cacheAndExportLink(media, directory: destination.path);
+      expect(await destination.list().length, 2);
+      expect(repository.startedLinks, [media.url]);
+    },
+    skip: !Platform.isWindows,
+  );
+
+  test(
+    'a failed link cache ends the export request and can be retried',
+    () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      const media = LinkMediaInfo(url: 'https://example.test/video.mp4');
+      final link = drama(
+        '5fd11bb4487c67cf8cf38b8e48e4e288',
+        source: linkSourceId,
+      );
+      final repository = _ConvertingRepository()
+        ..jobs = [downloadJob(link, 1, state: 'downloading')];
+      final (overview, converter) = await start(repository, _Executor());
+
+      final exporting = converter.cacheAndExportLink(media);
+      final failure = expectLater(exporting, throwsA(isA<AppFailure>()));
+      await pumpEventQueue();
+      repository.jobs = [downloadJob(link, 1, state: 'failed')];
+      await overview.refresh();
+      await failure;
+      expect(repository.startedLinks, isEmpty);
+
+      repository.jobs = [];
+      await overview.refresh();
+      await expectLater(
+        converter.cacheAndExportLink(media),
+        throwsA(isA<AppFailure>()),
+      );
+      expect(repository.startedLinks, [media.url]);
+    },
   );
 
   test('skips danmaku cache when preference is disabled', () async {

@@ -480,7 +480,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
     AppTab.history => HistoryPage(store: widget.store, root: true),
-    AppTab.resolve => LinkParsePage(store: widget.store),
+    AppTab.resolve => LinkParsePage(store: widget.store, converter: _converter!),
     AppTab.live => LivePage(store: widget.store),
     AppTab.exploration => ExplorationPage(
       key: _exploration,

@@ -1,17 +1,14 @@
 import 'dart:async';
 import 'dart:math';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../download_collections.dart';
 import '../../download_export.dart';
-import '../../download_merge.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../local_store.dart';
@@ -181,101 +178,20 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
     if (_busy) return;
     final jobs = item.episodes.where((job) => ids.contains(job.id)).toList();
     if (jobs.isEmpty) return;
-    final repository = AppScope.of(context).repository;
-    final navigator = Navigator.of(context, rootNavigator: true);
-    final store = widget.store;
     final downloads = widget.downloads;
-    final profileEpoch = store.profileEpoch;
-    final saveToDirectory = PlatformCapabilities.directoryExport;
     setState(() => _busy = true);
     try {
-      final String? directory;
-      if (saveToDirectory) {
-        directory = await FilePicker.getDirectoryPath(
-          dialogTitle: tr('选择 MP4 保存文件夹'),
-        );
-        if (directory == null) return;
-      } else {
-        directory = null;
-        if (!await AppDevice.requestVideoExport()) {
-          throw AppFailure(tr('未获得存储权限，无法导出'));
-        }
-      }
-      if (!mounted || profileEpoch != store.profileEpoch) return;
-      final delete = !saveToDirectory && store.deleteAfterManualExport;
-      final exported = ValueNotifier(0);
-      var stopped = false;
-      final dialog = DialogRoute<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => PopScope(
-          canPop: false,
-          child: AlertDialog(
-            title: Text(saveToDirectory ? tr('另存 MP4') : tr('导出到 Movies')),
-            content: ValueListenableBuilder(
-              valueListenable: exported,
-              builder: (context, count, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 16,
-                children: [
-                  Text(tr('已导出 {0} / {1} 集', [count, jobs.length])),
-                  LinearProgressIndicator(value: count / jobs.length),
-                ],
-              ),
-            ),
-            actions: [
-              if (saveToDirectory && jobs.length > 1)
-                TextButton(
-                  onPressed: () => stopped = true,
-                  child: Text(tr('停止')),
-                ),
-            ],
-          ),
-        ),
-      );
-      unawaited(navigator.push(dialog));
-      final failures = <String>[];
-      var succeeded = 0;
-      try {
-        for (final job in jobs) {
-          if (stopped || !mounted || profileEpoch != store.profileEpoch) break;
-          try {
-            await exportDownload(
-              repository,
-              job,
-              delete: delete,
-              directory: directory,
-            );
-            exported.value++;
-            succeeded++;
-          } catch (error) {
-            failures.add('$error');
-          }
-        }
-      } finally {
-        if (dialog.isActive) navigator.removeRoute(dialog);
-        exported.dispose();
-      }
-      await downloads.refresh();
-      if (!mounted || profileEpoch != store.profileEpoch) return;
-      showMessage(
-        context,
-        failures.isNotEmpty
-            ? tr('{0} 集未能导出：{1}', [failures.length, failures.first])
-            : stopped && succeeded < jobs.length
-            ? tr('已停止，已导出 {0} 集', [succeeded])
-            : directory != null
-            ? tr('已保存到 {0}', [directory])
-            : tr('已导出到 Movies/{0}', [safeFileName(item.drama.title)]),
-      );
-      if (delete && succeeded == item.episodes.length) {
+      final result = await exportDownloadedEpisodes(context, downloads, jobs);
+      if (!mounted || result == null) return;
+      if (result.delete &&
+          result.succeeded == item.episodes.length &&
+          !downloads.jobs.any(
+            (job) => job.completed && job.drama.id == item.drama.id,
+          )) {
         Navigator.pop(context);
       } else {
         setState(() => _selection = null);
       }
-    } catch (error) {
-      if (mounted) showMessage(context, '$error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }

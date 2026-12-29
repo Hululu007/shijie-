@@ -474,10 +474,18 @@ class _DetailPageState extends State<DetailPage> {
     });
   }
 
-  void _download() => openPage<void>(
-    context,
-    (_) => DownloadPickerPage(store: widget.store, detail: _detail),
-  );
+  void _download() {
+    final detail = _detail;
+    final routeName = _details!.routeName;
+    openPage<void>(
+      context,
+      (_) => DownloadPickerPage(
+        store: widget.store,
+        detail: detail,
+        initialRouteName: routeName,
+      ),
+    );
+  }
 
   void _manageOtherFollows(Drama drama) => showDialog<void>(
     context: context,
@@ -626,27 +634,33 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _withBackdrop(Drama drama, Widget child) {
     final theme = Theme.of(context);
+    final background = theme.scaffoldBackgroundColor;
     return Stack(
       children: [
         Positioned.fill(
           child: IgnorePointer(
-            child: ShaderMask(
-              blendMode: BlendMode.dstIn,
-              shaderCallback: (bounds) => const LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                stops: [0, .32, .68, .93],
-                colors: [
-                  Colors.white,
-                  Color(0xBFFFFFFF),
-                  Color(0x3FFFFFFF),
-                  Color(0x00FFFFFF),
-                ],
-              ).createShader(bounds),
-              child: CoverBackdrop(
-                drama: drama,
-                sigma: 36,
-                opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(context).height,
+                ),
+                child: CoverBackdrop(
+                  drama: drama,
+                  sigma: 36,
+                  opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
+                  overlay: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const [0, .32, .68, .9],
+                    colors: [
+                      background.withValues(alpha: 0),
+                      background.withValues(alpha: .25),
+                      background.withValues(alpha: .75),
+                      background,
+                    ],
+                  ),
+                ),
               ),
             ),
           ),
@@ -929,7 +943,6 @@ class _DetailPageState extends State<DetailPage> {
       );
 
   Widget _wideHero(Drama drama) {
-    final colors = Theme.of(context).colorScheme;
     final aspect = CoverAspectCache.of(drama.id) ?? 1.2;
     return LayoutBuilder(
       builder: (context, constraints) => SizedBox(
@@ -938,26 +951,31 @@ class _DetailPageState extends State<DetailPage> {
           MediaQuery.sizeOf(context).height * 0.62,
         ),
         width: double.infinity,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            DramaCover(drama: drama, radius: 0),
-            DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  stops: const [0, .38, .8, 1],
-                  colors: [
-                    Colors.black.withValues(alpha: .42),
-                    Colors.transparent,
-                    colors.surface.withValues(alpha: .76),
-                    colors.surface,
-                  ],
-                ),
-              ),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, .38],
+              colors: [Color(0x6B000000), Colors.transparent],
             ),
-          ],
+          ),
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (bounds) => const LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: [0, .38, .8, .94],
+              colors: [
+                Colors.white,
+                Colors.white,
+                Color(0x3DFFFFFF),
+                Color(0x00FFFFFF),
+              ],
+            ).createShader(bounds),
+            child: DramaCover(drama: drama, radius: 0),
+          ),
         ),
       ),
     );

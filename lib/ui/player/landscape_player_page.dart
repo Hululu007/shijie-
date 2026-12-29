@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 
 import '../../app_device.dart';
 import '../../app_language.dart';
+import '../../episode_download_selection.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
@@ -70,7 +71,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   late final _tabs = TabController(length: 2, initialIndex: 1, vsync: this);
-  final _selected = <int>{};
+  EpisodeDownloadSelection? _downloadSelection;
   final _links = {
     _Panel.speed: LayerLink(),
     _Panel.quality: LayerLink(),
@@ -89,7 +90,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   String _hint = '';
   bool? _full;
   bool _visible = true;
-  bool _selecting = false;
   bool _episodesSingleColumn = false;
   bool _holding = false;
   bool _dragging = false;
@@ -105,6 +105,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   late final EpisodeDownloadMarks _downloadMarks;
 
   PlaybackSession get _session => widget.handle.session;
+  EpisodeDownloadSelection? get _selection =>
+      identical(_downloadSelection?.episodes, _session.detail.episodes)
+      ? _downloadSelection
+      : null;
+  bool get _selecting => _selection != null;
 
   bool get _isFull =>
       widget.exploration != null ||
@@ -132,10 +137,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _scheduleHide();
   }
 
-  void _tabChanged() => setState(() {
-    _selecting = false;
-    _selected.clear();
-  });
+  void _tabChanged() => _select(false);
 
   @override
   void didChangeDependencies() {
@@ -417,19 +419,20 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _select(bool selecting) => setState(() {
-    _selecting = selecting;
-    _selected.clear();
+    _downloadSelection = selecting
+        ? EpisodeDownloadSelection(
+            _session.detail.episodes,
+            routeName: _session.activeEpisodeRoute?.name,
+            includeVip: widget.store.downloadPreferences.includeVip,
+            locked: _downloadMarks.locked,
+          )
+        : null;
   });
 
   void _marksChanged() {
     if (!mounted) return;
-    setState(() => _selected.removeWhere(_downloadMarks.locked));
+    setState(() => _selection?.removeLocked());
   }
-
-  List<int> get _selectable => [
-    for (var index = 0; index < _session.detail.episodes.length; index++)
-      if (!_downloadMarks.locked(index)) index,
-  ];
 
   void _saveFailed() {
     if (!mounted) return;
@@ -479,9 +482,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       widget.store.canDownload;
 
   void _download() {
+    final selection = _selection;
+    if (selection == null) return;
     final detail = _session.detail;
     final episodes = [
-      for (final index in _selected.toList()..sort()) detail.episodes[index],
+      for (final index in selection.selectedIndexes) detail.episodes[index],
     ];
     _select(false);
     unawaited(downloadEpisodes(context, widget.store, detail, episodes));
@@ -1617,13 +1622,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   ? EpisodeGrid(
                       episodes: session.detail.episodes,
                       current: session.index,
-                      selecting: false,
-                      selected: const {},
                       touch: true,
                       singleColumn: _episodesSingleColumn,
                       downloaded: _downloadMarks.downloaded,
                       downloading: _downloadMarks.downloading,
-                      onSelectionChanged: () {},
                       onPick: (index) {
                         _closePanel();
                         if (index != session.index) {
@@ -1917,7 +1919,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final episodes = session.detail.episodes;
     final drama = session.detail.drama;
     _downloadMarks.watch(session.detail);
-    final all = _selectable.isNotEmpty && _selectable.every(_selected.contains);
+    final selection = _selection;
     final status = drama.releaseLabel == tr('状态未知')
         ? ''
         : '${drama.releaseLabel} · ';
@@ -1929,16 +1931,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           children: [
             Expanded(
               child: Text(
-                _selecting
-                    ? tr('已选 {0} 集', [_selected.length])
+                selection != null
+                    ? tr('已选 {0} 集', [selection.count])
                     : tr('{0}共 {1} 集', [status, episodes.length]),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               ),
             ),
-            if (!_selecting) _episodeLayoutButton(),
-            if (_canDownload && !_selecting)
+            if (selection == null) _episodeLayoutButton(),
+            if (_canDownload && selection == null)
               IconButton(
                 onPressed: () => _select(true),
                 icon: const Icon(Icons.download_rounded),
@@ -1955,8 +1957,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           child: EpisodeGrid(
             episodes: episodes,
             current: session.index,
-            selecting: _selecting,
-            selected: _selected,
+            selection: selection,
             downloaded: _downloadMarks.downloaded,
             downloading: _downloadMarks.downloading,
             touch: true,
@@ -1967,7 +1968,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             },
           ),
         ),
-        if (_selecting)
+        if (selection != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: Row(
@@ -1978,14 +1979,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   child: Text(tr('取消')),
                 ),
                 TextButton(
-                  onPressed: () => setState(() {
-                    all ? _selected.clear() : _selected.addAll(_selectable);
-                  }),
-                  child: Text(all ? tr('取消全选') : tr('全选')),
+                  onPressed: () => setState(selection.toggleAll),
+                  child: Text(selection.allSelected ? tr('取消全选') : tr('全选')),
                 ),
                 const Spacer(),
                 FilledButton.icon(
-                  onPressed: _selected.isEmpty ? null : _download,
+                  onPressed: selection.count == 0 ? null : _download,
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: Text(tr('下载')),
                 ),

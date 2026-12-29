@@ -28,6 +28,9 @@ const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
 const _languages = {'system', 'zh', 'en'};
 const downloadLayouts = {'portrait', 'wide', 'waterfall'};
+
+enum HistoryLayout { portrait, wide, waterfall }
+
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
   'adult': tr('仅限制级'),
@@ -662,8 +665,9 @@ class LocalStore extends ChangeNotifier {
     final perSource = _map(_map(_settings['sourceExploreTitleLines'])[source]);
     return switch (perSource[layout.name]) {
       'hidden' => 0,
-      final int value when value >= 1 && value <= 3 => value,
-      final num value when value >= 1 && value <= 3 => value.toInt(),
+      final num value
+          when value >= 1 && value <= ExploreLayout.maxManualTitleLines =>
+        value.toInt(),
       _ => null,
     };
   }
@@ -708,7 +712,9 @@ class LocalStore extends ChangeNotifier {
       if (epoch != _epoch) throw StateError('当前用户已变更，请重试');
       final all = _map(_settings['sourceExploreTitleLines']);
       final perSource = {..._map(all[source])};
-      if (value != null && value >= 0 && value <= 3) {
+      if (value != null &&
+          value >= 0 &&
+          value <= ExploreLayout.maxManualTitleLines) {
         perSource[layout.name] = value == 0 ? 'hidden' : value;
       } else {
         perSource.remove(layout.name);
@@ -943,7 +949,15 @@ class LocalStore extends ChangeNotifier {
   };
   bool get exploreBanner => _flag('exploreBanner', true);
   bool get searchWideLayout => _flag('searchWideLayout', false);
-  bool get historyWideLayout => _flag('historyWideLayout', false);
+  HistoryLayout get historyLayout => switch (_settings['historyLayout']) {
+    'portrait' => HistoryLayout.portrait,
+    'wide' => HistoryLayout.wide,
+    'waterfall' => HistoryLayout.waterfall,
+    _ =>
+      _flag('historyWideLayout', false)
+          ? HistoryLayout.wide
+          : HistoryLayout.portrait,
+  };
 
   bool hideExploreGridSubtitle(String source) {
     final hidden = _map(_settings['sourceGridSubtitleHidden']);
@@ -1273,8 +1287,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setSearchWideLayout(bool value) =>
       _setting('searchWideLayout', value);
-  Future<void> setHistoryWideLayout(bool value) =>
-      _setting('historyWideLayout', value);
+  Future<void> setHistoryLayout(HistoryLayout value) =>
+      _setting('historyLayout', value.name);
   Future<void> setHideExploreGridSubtitle(String source, bool value) {
     final epoch = _epoch;
     return _queue(() async {
@@ -2413,10 +2427,15 @@ class LocalStore extends ChangeNotifier {
   }) async {
     final profiles = _readProfiles(data['profiles']);
     final libraries = data['libraries'] as Map;
+    final settings = _map(data['settings'])..remove('frameKeepAlive');
+    if (settings['historyWideLayout'] case final bool wide
+        when !settings.containsKey('historyLayout')) {
+      settings['historyLayout'] = wide ? 'wide' : 'portrait';
+    }
     final contents = <String, Object?>{
       _settingsFile: {
         ..._settings,
-        ...(_map(data['settings'])..remove('frameKeepAlive')),
+        ...settings,
         'displayMode': _displayModes.contains(data['displayMode'])
             ? data['displayMode']
             : 'auto',

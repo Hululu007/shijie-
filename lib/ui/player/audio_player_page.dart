@@ -381,10 +381,18 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     );
   }
 
-  void _openDownloads() => openPage<void>(
-    context,
-    (_) => DownloadPickerPage(store: widget.store, detail: _session.detail),
-  );
+  void _openDownloads() {
+    final detail = _session.detail;
+    final routeName = _session.activeEpisodeRoute?.name;
+    openPage<void>(
+      context,
+      (_) => DownloadPickerPage(
+        store: widget.store,
+        detail: detail,
+        initialRouteName: routeName,
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
@@ -621,14 +629,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   child: EpisodeGrid(
                     episodes: episodes,
                     current: session.index,
-                    selecting: false,
-                    selected: const {},
                     downloaded: _downloadMarks.downloaded,
                     downloading: _downloadMarks.downloading,
                     touch: _touch,
                     singleColumn: _episodesSingleColumn,
                     inset: 12,
-                    onSelectionChanged: () {},
                     onPick: (index) {
                       if (index != session.index) {
                         unawaited(session.play(index));

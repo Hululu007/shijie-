@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/widgets.dart';
 import 'package:path/path.dart' as path;
 
+import 'app_language.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'download_export.dart';
@@ -29,6 +30,7 @@ class DownloadConverter extends ChangeNotifier {
   final _retryAt = <String, DateTime>{};
   final _beginFailures = <String, int>{};
   final _danmakuQueue = <({DownloadJob job, int durationMs})>[];
+  final _linkExports = <String, Completer<DownloadJob>?>{};
   Timer? _retryTimer;
   String? _current;
   double? _progress;
@@ -40,6 +42,77 @@ class DownloadConverter extends ChangeNotifier {
   bool isWaiting(String id) =>
       id != _current &&
       downloads.jobs.any((job) => job.id == id && job.converting);
+
+  Future<void> cacheAndExportLink(
+    LinkMediaInfo media, {
+    String? directory,
+  }) async {
+    final store = downloads.store;
+    final epoch = store.profileEpoch;
+    final dramaId = media.downloadDramaId;
+    if (!supportsDownloadExport || media.live) {
+      throw AppFailure(tr('当前媒体无法缓存并导出'));
+    }
+    if (_linkExports.containsKey(dramaId)) {
+      throw AppFailure(tr('该链接正在缓存并导出'));
+    }
+    void checkUser() {
+      if (_disposed || epoch != store.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+      if (!downloads.available) throw AppFailure(tr('当前用户没有下载权限'));
+    }
+
+    _linkExports[dramaId] = null;
+    try {
+      checkUser();
+      await downloads.refresh();
+      checkUser();
+      final existing = _linkJob(dramaId);
+      if (existing == null || existing.resumable) {
+        try {
+          await repository.startLinkDownload(media);
+        } catch (_) {
+          await downloads.refresh();
+          if (_linkJob(dramaId)?.completed != true) rethrow;
+        }
+        await downloads.refresh();
+        checkUser();
+      }
+      final ready = Completer<DownloadJob>();
+      _linkExports[dramaId] = ready;
+      _syncLinkExports();
+      final job = await ready.future;
+      checkUser();
+      await exportDownload(
+        repository,
+        job,
+        delete: false,
+        directory: directory,
+      );
+    } finally {
+      _linkExports.remove(dramaId);
+    }
+  }
+
+  DownloadJob? _linkJob(String dramaId) =>
+      downloads.jobs.where((job) => job.drama.id == dramaId).firstOrNull;
+
+  void _syncLinkExports() {
+    for (final MapEntry(key: dramaId, value: ready) in _linkExports.entries) {
+      if (ready == null || ready.isCompleted) continue;
+      final job = _linkJob(dramaId);
+      if (job == null || job.state == 'removing') {
+        ready.completeError(AppFailure(tr('找不到该链接的下载任务')));
+      } else if (job.completed) {
+        ready.complete(job);
+      } else if (job.resumable) {
+        ready.completeError(
+          AppFailure(job.error.isEmpty ? job.stateLabel : job.error),
+        );
+      }
+    }
+  }
 
   static List<String> arguments(
     DownloadConversion work, {
@@ -79,6 +152,7 @@ class DownloadConverter extends ChangeNotifier {
   ];
 
   void _sync() {
+    _syncLinkExports();
     final converting = {
       for (final job in downloads.jobs)
         if (job.converting) job.id,
@@ -131,6 +205,7 @@ class DownloadConverter extends ChangeNotifier {
     var durationMs = 0;
     var leased = false;
     var committed = false;
+    var requestedLinkExport = false;
     try {
       final DownloadConversion work;
       try {
@@ -192,6 +267,7 @@ class DownloadConverter extends ChangeNotifier {
         );
       }
     } finally {
+      requestedLinkExport = _linkExports.containsKey(job.drama.id);
       if (leased) {
         final completion = await _finishConversion(
           job.id,
@@ -205,6 +281,7 @@ class DownloadConverter extends ChangeNotifier {
       }
       _current = null;
       _progress = null;
+      requestedLinkExport |= _linkExports.containsKey(job.drama.id);
       if (!_disposed) {
         notifyListeners();
         await downloads.refresh();
@@ -213,7 +290,10 @@ class DownloadConverter extends ChangeNotifier {
     }
     final store = downloads.store;
     if (committed && !_disposed && profileEpoch == store.profileEpoch) {
+      final exportRequested =
+          requestedLinkExport || _linkExports.containsKey(job.drama.id);
       final autoDeletes =
+          !exportRequested &&
           PlatformCapabilities.mediaLibraryExport &&
           store.autoExport &&
           store.deleteAfterAutoExport;
@@ -222,7 +302,7 @@ class DownloadConverter extends ChangeNotifier {
           SourceSite.byId(job.drama.source).danmaku) {
         _enqueueDanmakuCache(job, durationMs);
       }
-      await _export(job);
+      if (!exportRequested) await _export(job);
     }
   }
 
@@ -262,11 +342,7 @@ class DownloadConverter extends ChangeNotifier {
     Object? lastError;
     for (var attempt = 0; attempt < 3; attempt++) {
       try {
-        await repository.finishConversion(
-          id,
-          result,
-          durationMs: durationMs,
-        );
+        await repository.finishConversion(id, result, durationMs: durationMs);
         return (committed: result == 'done', delivered: true);
       } catch (error) {
         lastError = error;
@@ -385,6 +461,11 @@ class DownloadConverter extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    for (final ready in _linkExports.values.nonNulls) {
+      if (!ready.isCompleted) {
+        ready.completeError(AppFailure(tr('用户已切换，请重新操作')));
+      }
+    }
     _danmakuQueue.clear();
     _retryTimer?.cancel();
     _retryTimer = null;

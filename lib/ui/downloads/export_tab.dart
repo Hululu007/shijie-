@@ -17,7 +17,6 @@ import '../../models.dart';
 import '../../platform_capabilities.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
-import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import 'download_actions.dart';
 
@@ -30,6 +29,13 @@ typedef _ExportEntry = ({
   bool merged,
   DownloadJob? job,
   MergeTask? task,
+});
+
+typedef _SeriesKey = (String source, String id);
+typedef _ExportRow = ({
+  _ExportEntry entry,
+  List<_ExportEntry>? episodes,
+  bool nested,
 });
 
 class ExportTab extends StatefulWidget {
@@ -54,6 +60,7 @@ class ExportTab extends StatefulWidget {
 
 class _ExportTabState extends State<ExportTab> {
   final _selection = <String>{};
+  final _expanded = <_SeriesKey>{};
   var _busy = false;
 
   static const _extensions = {'.mp4', '.mkv', '.mp3', '.m4a', '.webm'};
@@ -106,6 +113,46 @@ class _ExportTabState extends State<ExportTab> {
   void _toggle(String id) => setState(() {
     if (!_selection.remove(id)) _selection.add(id);
   });
+
+  _SeriesKey? _seriesKey(_ExportEntry entry) {
+    final drama = entry.job?.drama;
+    return drama == null ? null : (drama.source, drama.id);
+  }
+
+  List<_ExportRow> _rows(List<_ExportEntry> entries) {
+    final groups = <_SeriesKey, List<_ExportEntry>>{};
+    for (final entry in entries) {
+      if (_seriesKey(entry) case final key?) {
+        (groups[key] ??= []).add(entry);
+      }
+    }
+    final rows = <_ExportRow>[];
+    for (final entry in entries) {
+      final key = _seriesKey(entry);
+      final episodes = groups[key];
+      if (key == null || episodes == null || episodes.length == 1) {
+        rows.add((entry: entry, episodes: null, nested: false));
+      } else if (entry.id == episodes.first.id) {
+        rows.add((entry: entry, episodes: episodes, nested: false));
+        if (_expanded.contains(key)) {
+          for (final episode in episodes) {
+            rows.add((entry: episode, episodes: null, nested: true));
+          }
+        }
+      }
+    }
+    return rows;
+  }
+
+  void _toggleEntries(Iterable<String> ids, {required bool allSelected}) {
+    setState(() {
+      if (allSelected) {
+        _selection.removeAll(ids);
+      } else {
+        _selection.addAll(ids);
+      }
+    });
+  }
 
   Future<String> _sourcePath(
     _ExportEntry entry,
@@ -243,83 +290,132 @@ class _ExportTabState extends State<ExportTab> {
     );
   }
 
-  Widget _row(_ExportEntry entry) => FadeSwitcher(
-    child: Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLow,
-      borderRadius: BorderRadius.circular(12),
+  Widget _tile({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required Checkbox checkbox,
+    required VoidCallback onTap,
+    required Widget trailing,
+  }) {
+    final colors = Theme.of(context).colorScheme;
+    const borderRadius = BorderRadius.all(Radius.circular(12));
+    return Material(
+      color: colors.surfaceContainerLow,
+      borderRadius: borderRadius,
       child: InkWell(
-        onTap: _busy ? null : () => _toggle(entry.id),
-        borderRadius: BorderRadius.circular(12),
+        onTap: _busy ? null : onTap,
+        borderRadius: borderRadius,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
           child: Row(
             spacing: 12,
             children: [
-              Checkbox(
-                value: _selection.contains(entry.id),
-                onChanged: _busy ? null : (_) => _toggle(entry.id),
-              ),
-              Icon(
-                entry.merged
-                    ? Icons.merge_rounded
-                    : entry.tag == 'MP4'
-                    ? Icons.movie_outlined
-                    : Icons.audiotrack_outlined,
-                color: Theme.of(context).colorScheme.primary,
-              ),
+              checkbox,
+              Icon(icon, color: colors.primary),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   spacing: 2,
                   children: [
                     Text(
-                      entry.title,
+                      title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     Text(
-                      '${entry.subtitle} · ${formatBytes(entry.size)}',
+                      subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: colors.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
               ),
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    entry.tag,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
+              trailing,
             ],
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
+
+  Widget _fileRow(_ExportEntry entry, {required bool nested}) {
+    final colors = Theme.of(context).colorScheme;
+    final size = formatBytes(entry.size);
+    return Padding(
+      padding: EdgeInsetsDirectional.only(start: nested ? 20 : 0),
+      child: _tile(
+        title: nested ? entry.subtitle : entry.title,
+        subtitle: nested ? size : '${entry.subtitle} · $size',
+        icon: entry.merged ? Icons.merge_rounded : Icons.movie_outlined,
+        checkbox: Checkbox(
+          value: _selection.contains(entry.id),
+          onChanged: _busy ? null : (_) => _toggle(entry.id),
+        ),
+        onTap: () => _toggle(entry.id),
+        trailing: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              entry.tag,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _seriesRow(_ExportEntry entry, List<_ExportEntry> episodes) {
+    final key = _seriesKey(entry)!;
+    final expanded = _expanded.contains(key);
+    final ids = episodes.map((episode) => episode.id);
+    final selected = ids.where(_selection.contains).length;
+    final allSelected = selected == episodes.length;
+    final size = formatBytes(
+      episodes.fold(0, (total, item) => total + item.size),
+    );
+    return Semantics(
+      expanded: expanded,
+      child: _tile(
+        title: entry.title,
+        subtitle: '${tr('共 {0} 集', [episodes.length])} · $size',
+        icon: Icons.video_library_outlined,
+        checkbox: Checkbox(
+          tristate: true,
+          value: allSelected ? true : (selected == 0 ? false : null),
+          onChanged: _busy
+              ? null
+              : (_) => _toggleEntries(ids, allSelected: allSelected),
+        ),
+        onTap: () => setState(() {
+          if (!_expanded.remove(key)) _expanded.add(key);
+        }),
+        trailing: Tooltip(
+          message: expanded ? tr('折叠') : tr('展开'),
+          child: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+        ),
+      ),
+    );
+  }
 
   Widget _actions(List<_ExportEntry> entries, double inset) {
     final ids = {for (final entry in entries) entry.id};
     final selected = _selection.intersection(ids);
+    final allSelected = selected.length == ids.length && ids.isNotEmpty;
     return SafeArea(
       top: false,
       child: Padding(
@@ -339,20 +435,10 @@ class _ExportTabState extends State<ExportTab> {
             FocusRing(
               radius: 20,
               child: TextButton(
-                onPressed: entries.isEmpty
+                onPressed: _busy || ids.isEmpty
                     ? null
-                    : () => setState(() {
-                        if (selected.length == ids.length) {
-                          _selection.removeAll(ids);
-                        } else {
-                          _selection.addAll(ids);
-                        }
-                      }),
-                child: Text(
-                  selected.length == ids.length && ids.isNotEmpty
-                      ? tr('取消全选')
-                      : tr('全选'),
-                ),
+                    : () => _toggleEntries(ids, allSelected: allSelected),
+                child: Text(allSelected ? tr('取消全选') : tr('全选')),
               ),
             ),
             FocusRing(
@@ -377,7 +463,7 @@ class _ExportTabState extends State<ExportTab> {
   @override
   Widget build(BuildContext context) {
     final entries = _entries();
-    _selection.retainWhere((id) => entries.any((entry) => entry.id == id));
+    _selection.retainAll(entries.map((entry) => entry.id));
     if (entries.isEmpty) {
       return StatusView(
         title: tr('没有可导出的文件'),
@@ -387,15 +473,24 @@ class _ExportTabState extends State<ExportTab> {
     }
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     final inset = phone ? 16.0 : 24.0;
+    final rows = _rows(entries);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
           child: ListView.separated(
             padding: EdgeInsets.fromLTRB(inset, 12, inset, 8),
-            itemCount: entries.length,
+            itemCount: rows.length,
             separatorBuilder: (_, _) => const SizedBox(height: 6),
-            itemBuilder: (context, index) => _row(entries[index]),
+            itemBuilder: (context, index) {
+              final (:entry, :episodes, :nested) = rows[index];
+              return KeyedSubtree(
+                key: ValueKey(episodes == null ? entry.id : _seriesKey(entry)),
+                child: episodes == null
+                    ? _fileRow(entry, nested: nested)
+                    : _seriesRow(entry, episodes),
+              );
+            },
           ),
         ),
         _actions(entries, inset),

@@ -2596,6 +2596,17 @@ class _InstalledTile extends StatelessWidget {
                           ],
                         ),
                       ),
+                      if (onEdit != null)
+                        PopupMenuItem(
+                          value: _TileAction.edit,
+                          child: const Row(
+                            children: [
+                              Icon(Icons.edit_outlined, size: 20),
+                              SizedBox(width: 12),
+                              Text('编辑'),
+                            ],
+                          ),
+                        ),
                       PopupMenuItem(
                         value: _TileAction.group,
                         child: const Row(
@@ -2627,17 +2638,6 @@ class _InstalledTile extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (onEdit != null)
-                        PopupMenuItem(
-                          value: _TileAction.edit,
-                          child: const Row(
-                            children: [
-                              Icon(Icons.edit_outlined, size: 20),
-                              SizedBox(width: 12),
-                              Text('编辑'),
-                            ],
-                          ),
-                        ),
                       PopupMenuItem(
                         value: _TileAction.uninstall,
                         enabled: onUninstall != null,
@@ -3179,14 +3179,6 @@ class _ModuleMenu extends StatelessWidget {
           label: '调试',
           tone: _ModuleTone.neutral,
         ),
-        if (onEdit != null)
-          _ModuleAction(
-            inDialog: true,
-            onPressed: onEdit,
-            icon: Icons.edit_outlined,
-            label: '编辑',
-            tone: _ModuleTone.neutral,
-          ),
         _ModuleAction(
           inDialog: true,
           autofocus: toggle == null,
@@ -3205,6 +3197,14 @@ class _ModuleMenu extends StatelessWidget {
           label: enabled ? tr('禁用') : tr('启用'),
           tone: _ModuleTone.neutral,
         ),
+        if (onEdit != null)
+          _ModuleAction(
+            inDialog: true,
+            onPressed: onEdit,
+            icon: Icons.edit_outlined,
+            label: '编辑',
+            tone: _ModuleTone.neutral,
+          ),
       ],
     );
   }
